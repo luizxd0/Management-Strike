@@ -141,13 +141,13 @@ function watch(m: Match) {
     h('div', { class: 'grp play' }, h('div', { class: 'seg' }, btn(paused ? 'Play' : 'Pause', () => { paused = !paused; drawTools(); }, { class: paused ? 'go' : '' }), [1, 2, 4, 8].map((n) => btn(`${n}x`, () => { speed = n; paused = false; drawTools(); }, { 'aria-pressed': !paused && n === speed }))), h('div', { class: 'seg' }, btn('Skip round', () => m.skip(false)), btn('Finish match', () => m.skip(true)))),
     h('div', { class: 'grp plan' }, PLANS.map(([side, eco, label]) => h('label', { 'data-k': `${side}${eco}` }, h('span', {}, label), planChoice(map, side, eco, label, later))),
       h('label', {}, h('span', {}, 'Buying'), choose([['auto', 'Auto'], ['save', 'Save money'], ['force', 'Force buy']], c.buying, (v) => { c.buying = v as Buying; save(); later(); }, 'How to spend'))),
-    h('div', { class: 'grp view' }, toggle('Vision', 'cones'), toggle('Footsteps', 'steps'), toggle('Weapon names', 'labels'), toggle('Follow action', 'auto'))); marked = ''; };
+    h('div', { class: 'grp view' }, toggle('Vision', 'cones'), toggle('Footsteps', 'steps'), toggle('Weapon names', 'labels'), toggle('Follow action', 'auto'))); marked = ''; markPlan(); };
   /** Lights up the plan being played right now. */
   let marked = '';
   const markPlan = () => {
     const side = m.tr === 0 ? 'atk' : 'def', t = m.sides[0][side], k = `${side}${!!t.eco}`, why = m.sides[0].why?.[t.id], key = [k, t.id, why, m.round].join(); if (key === marked) return; marked = key;
     for (const el of tools.querySelectorAll('[data-k]') as NodeListOf<HTMLElement>) { const now = el.dataset.k === k, auto = el.querySelector('option[value="auto"]'); el.classList.toggle('now', now); if (auto) auto.textContent = now && why ? `Auto: ${t.name}` : 'Auto'; }
-    planTag.style.setProperty('--c', shade(0)); planTag.replaceChildren(h('small', {}, `${t.eco ? 'Eco ' : ''}${side === 'atk' ? 'attack' : 'defence'}`), h('b', {}, t.name), why ? h('span', {}, h('i', {}, 'Auto'), why) : '');
+    planTag.style.setProperty('--c', shade(0)); planTag.replaceChildren(h('small', {}, `${t.eco ? 'Eco ' : ''}${side === 'atk' ? 'attack' : 'defence'} plan`.replace(/^./, (x) => x.toUpperCase()), why && h('i', {}, 'Auto')), h('b', {}, t.name), why ? h('span', { title: why }, why) : '');
   };
   /** Players left on each side, and who is on their own. */
   const headcount = () => {
@@ -196,7 +196,7 @@ function watch(m: Match) {
     shown = key; painted = performance.now();
     const side = (i: 0 | 1) => h('div', { class: 't' }, h('img', { src: crest(i ? C.foe(c, C.myGame(c)!).id : c.me, m.sides[i].tag, m.sides[i].color), alt: '', class: 'crest', style: 'height:50px' }), h('div', {}, m.sides[i].name, h('small', { style: `color:color-mix(in srgb, ${shade(i)} 60%, white)` }, `${m.tr === i ? 'TR' : 'CT'}, ${m.economy[i].kind.toLowerCase()}, $${money(m.economy[i].value)} of equipment`), h('small', { class: 'soft' }, `Loss bonus $${money(m.economy[i].loss)}`)), h('span', { class: 's', style: `color:color-mix(in srgb, ${shade(i)} 65%, white)` }, m.score[i]));
     const heads = headcount();
-    board.replaceChildren(side(0), h('div', { class: 'mid' }, h('b', { class: m.phase === 'set' ? 'hot' : '' }, `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`), heads.solo || h('small', {}, m.phase === 'set' ? 'Bomb planted' : `Round ${m.round + (m.phase === 'end' ? 0 : 1)}, first to ${m.goal}`), heads.count), side(1));
+    board.replaceChildren(side(0), planTag, h('div', { class: 'mid' }, h('b', { class: m.phase === 'set' ? 'hot' : '' }, `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`), heads.solo || h('small', {}, m.phase === 'set' ? 'Bomb planted' : `Round ${m.round + (m.phase === 'end' ? 0 : 1)}, first to ${m.goal}`), heads.count), side(1));
     L.replaceChildren(...m.f.filter((f) => f.team === 0).map(guy)); R.replaceChildren(...m.f.filter((f) => f.team === 1).map(guy));
     const now = m.phase === 'end' ? m.round - 1 : m.round, name = (f: Match['f'][number]) => h('b', { style: `color:color-mix(in srgb, ${shade(f.team)} 50%, white)` }, f.p.nick);
     feed.replaceChildren(...m.kills.filter((k) => k.round === now).slice(-5).map((k) => h('div', {}, name(k.by), h('img', { src: gunIcon(k.gun, k.gun in GUNS ? '#ffffff' : undefined), alt: k.gun in GUNS ? GUNS[k.gun as keyof typeof GUNS].name : k.gun }), k.head && h('img', { src: gearIcon('head', '#ffffff'), alt: 'headshot', class: 'hs' }), name(k.who))));
@@ -213,7 +213,7 @@ function watch(m: Match) {
     if (m.over) { done = true; C.finishDay(c, m); save(); report(m); return; }
     requestAnimationFrame(loop);
   };
-  app.replaceChildren(h('div', { class: 'match' }, board, h('div', { class: 'pitch' }, L, h('div', { class: 'stage' }, canvas, feed, planTag, call, cheer, buys), R), hist, tools));
+  app.replaceChildren(h('div', { class: 'match' }, board, h('div', { class: 'pitch' }, L, h('div', { class: 'stage' }, canvas, feed, call, cheer, buys), R), hist, tools));
   drawTools(); scrollTo(0, 0); requestAnimationFrame(loop);
 }
 const tally = (l: string[]) => [...new Set(l)].map((x) => { const n = l.filter((y) => y === x).length; return n > 1 ? `${n} x ${x}` : x; }).join(', ');
