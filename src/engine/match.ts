@@ -227,12 +227,15 @@ export class Match {
   private hideout(f: Fighter, reach = 7): Pt[] | null {
     const a = this.arena, foes: Pt[] = f.target ? [f.target] : [], ear = this.ear(f, 3); if (ear) foes.push(ear);
     for (const [e, s] of this.seen[f.team]) if (e !== f.target && e.hp > 0 && this.t - s.t < 5) foes.push(s);
-    if (!foes.length) return null;
-    const from = Math.floor(f.y) * MW + Math.floor(f.x), back = new Map<number, number>([[from, -1]]), queue = [from];
+    return foes.length ? this.nearest(f, (q) => foes.every((e) => !clear(a, e, q)), reach) : null;
+  }
+  /** The way to the closest spot, other than this one, that is free of fire and passes a check. */
+  private nearest(f: Fighter, good: (q: Pt) => boolean, reach: number): Pt[] | null {
+    const a = this.arena, from = Math.floor(f.y) * MW + Math.floor(f.x), back = new Map<number, number>([[from, -1]]), queue = [from];
     for (let i = 0; i < queue.length; i++) {
       const k = queue[i], q = { x: (k % MW) + 0.5, y: Math.floor(k / MW) + 0.5 };
       if (Math.abs(q.x - f.x) + Math.abs(q.y - f.y) > reach) continue;
-      if (i && foes.every((e) => !clear(a, e, q)) && !this.fires.some((x) => dist(x, q) < x.r + 0.5)) { const way: Pt[] = []; for (let n = k; n !== from; n = back.get(n)!) way.unshift({ x: (n % MW) + 0.5, y: Math.floor(n / MW) + 0.5 }); return way; }
+      if (i && good(q) && !this.fires.some((x) => dist(x, q) < x.r + 0.5)) { const way: Pt[] = []; for (let n = k; n !== from; n = back.get(n)!) way.unshift({ x: (n % MW) + 0.5, y: Math.floor(n / MW) + 0.5 }); return way; }
       for (const n of [k + 1, k - 1, k + MW, k - MW]) if (!back.has(n) && isOpen(a, (n % MW) + 0.5, Math.floor(n / MW) + 0.5)) { back.set(n, k); queue.push(n); }
     }
     return null;
@@ -257,6 +260,8 @@ export class Match {
     if (best && best !== f.target) {
       const told = this.seen[f.team].get(best), called = told && this.t - told.t < 2.5;
       f.react = 0.63 - this.stat(f, 'reflex') * 0.0036 - (called ? this.stat(f, 'teamplay') * 0.0042 : 0) - this.stat(f, 'strategy') * (f.moving ? 0.0008 : 0.0022) - (f.team !== this.attackers && this.phase === 'live' && !f.moving ? (dist(f, best) < 9 ? 0.3 : 0.21) : 0) + this.rng() * 0.42;
+      // Fighting side by side: good team players split the angles and trade at once. Average ones gain nothing.
+      if (up.some((x) => x !== f && x.team === f.team && dist(x, f) < 11)) f.react -= (this.stat(f, 'teamplay') - 60) * 0.003;
       const ear = this.heard[f.team].get(best);
       if (ear && this.t - ear.t < 1.2 && dist(f, best) < HEAR.open) f.react -= 0.12; // heard them coming
     }
@@ -469,7 +474,13 @@ export class Match {
       // Nobody can defuse in time any more, so get clear of the blast.
       if (c.t - this.t < DEFUSE.kit && !c.work && dist(f, c) < 15) return { at: snap(a, a.atk), watch: a.atk };
       // A defuse can be heard: go and stop it instead of guarding a corner with no view of the bomb.
-      if (c.work > 0.3 && dist(f, c) < HEAR.shot / 2) return { at: clear(a, f, c) ? { x: f.x, y: f.y } : snap(a, c), watch: { x: c.x, y: c.y } };
+      if (c.by && c.work > 0.3 + (100 - this.stat(f, 'strategy')) * 0.012 && dist(f, c) < HEAR.shot / 2) {
+        const by = { x: c.by.x, y: c.by.y }, smoky = this.smokes.some((q) => dist(q, by) < SMOKE_R + 1);
+        // Take the shot from here, or from the closest spot that has one. Smoke means going right up to them.
+        if (clear(a, f, by) && !smoky) return { at: { x: f.x, y: f.y }, watch: by };
+        const way = smoky ? null : this.nearest(f, (q) => clear(a, q, by), 24);
+        return { at: way?.at(-1) ?? snap(a, by), watch: by };
+      }
       if (!f.post) {
         // Guard from a spot with a view of the bomb: the usual ones if they have it, or else a few steps off it.
         const spin = f.slot * 1.257, near = [4.5, 3.2, 2].map((d) => snap(a, { x: c.x + Math.cos(spin) * d, y: c.y + Math.sin(spin) * d }));

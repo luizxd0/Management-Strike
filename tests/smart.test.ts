@@ -46,3 +46,18 @@ test('better players get out of sight when a reload starts in view of an enemy',
   };
   const low = exposed(30), high = exposed(90); assert.ok(high < low - 0.1, `in view while reloading: ${low.toFixed(2)} at skill 30, ${high.toFixed(2)} at skill 90`);
 });
+test('attackers go after a defuser they cannot see, at any skill', () => {
+  for (const v of [35, 90]) {
+    let stopped = 0, tries = 0;
+    for (const { id } of ARENAS) for (const site of ['A', 'B'] as const) for (let k = 0; k < 6; k++) {
+      const m = match(v, k * 13 + 5, id) as any, a = ARENA.get(id)!, spot = snap(a, siteCentre(a, site)), T = m.f[k % 5] as Fighter, D = m.f[5] as Fighter; m.step();
+      for (const f of m.f) { f.nades = []; if (f !== T && f !== D) f.hp = 0; }
+      // The attacker starts around a corner, within earshot.
+      const hidden: { x: number; y: number }[] = []; for (let y = 1; y < 39; y++) for (let x = 1; x < 63; x++) { const q = { x: x + 0.5, y: y + 0.5 }, w = walkDist(a, q, spot); if (w > 6 && w < 12 && !clear(a, q, spot)) hidden.push(q); }
+      const q = hidden[(k * 37) % hidden.length]; if (!q) continue;
+      Object.assign(T, { ...q, px: q.x, py: q.y }); Object.assign(D, { x: spot.x + 0.3, y: spot.y, px: spot.x, py: spot.y, kit: false }); Object.assign(m.charge, { state: 'set', by: null, x: spot.x, y: spot.y, t: m.t + 30, work: 0 }); m.phase = 'set';
+      let broke = false; tries++; while (m.phase !== 'end' && !broke) { m.step(); broke = T.target === D || D.target === T; } stopped += +broke;
+    }
+    assert.ok(stopped >= tries * 0.9, `skill ${v}: ${stopped} of ${tries} defuses were contested`);
+  }
+});
