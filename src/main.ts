@@ -134,7 +134,7 @@ function watch(m: Match) {
   let speed = 1, paused = false, acc = 0, last = performance.now(), shown = '', done = false, scale = 1;
   const shade = (team: 0 | 1) => SIDE_COLOR[team === m.tr ? 'atk' : 'def'];
   const canvas = h('canvas', { 'aria-label': 'Live match seen from above' }) as HTMLCanvasElement, g = canvas.getContext('2d')!, scene = new Scene(m), map = m.arena.id;
-  const board = h('div', { class: 'board' }), L = h('div', { class: 'five' }), R = h('div', { class: 'five right' }), feed = h('div', { class: 'feed' }), call = h('div', { class: 'call', role: 'status' }), hist = h('div', { class: 'history' }), tools = h('div', { class: 'tools' }), buys = h('div', { class: 'buys' });
+  const board = h('div', { class: 'board' }), L = h('div', { class: 'five' }), R = h('div', { class: 'five right' }), feed = h('div', { class: 'feed' }), call = h('div', { class: 'call', role: 'status' }), hist = h('div', { class: 'history' }), tools = h('div', { class: 'tools' }), buys = h('div', { class: 'buys' }), planTag = h('div', { class: 'plantag' }), cheer = h('div', { class: 'cheer', role: 'status', hidden: true });
   const toggle = (label: string, k: 'cones' | 'steps' | 'labels' | 'auto') => btn(label, () => { scene[k] = !scene[k]; if (k === 'auto' && !scene.auto) scene.cam = { x: VW / 2, y: VH / 2, z: 1 }; drawTools(); }, { 'aria-pressed': scene[k] });
   const later = () => toast('Used from the next round.');
   const drawTools = () => { tools.replaceChildren(
@@ -144,7 +144,26 @@ function watch(m: Match) {
     h('div', { class: 'grp view' }, toggle('Vision', 'cones'), toggle('Footsteps', 'steps'), toggle('Weapon names', 'labels'), toggle('Follow action', 'auto'))); marked = ''; };
   /** Lights up the plan being played right now. */
   let marked = '';
-  const markPlan = () => { const side = m.tr === 0 ? 'atk' : 'def', k = `${side}${!!m.sides[0][side].eco}`; if (k === marked) return; marked = k; for (const el of tools.querySelectorAll('[data-k]')) el.classList.toggle('now', (el as HTMLElement).dataset.k === k); };
+  const markPlan = () => {
+    const side = m.tr === 0 ? 'atk' : 'def', t = m.sides[0][side], k = `${side}${!!t.eco}`, why = m.sides[0].why?.[t.id], key = [k, t.id, why, m.round].join(); if (key === marked) return; marked = key;
+    for (const el of tools.querySelectorAll('[data-k]') as NodeListOf<HTMLElement>) { const now = el.dataset.k === k, auto = el.querySelector('option[value="auto"]'); el.classList.toggle('now', now); if (auto) auto.textContent = now && why ? `Auto: ${t.name}` : 'Auto'; }
+    planTag.style.setProperty('--c', shade(0)); planTag.replaceChildren(h('small', {}, `${t.eco ? 'Eco ' : ''}${side === 'atk' ? 'attack' : 'defence'}`), h('b', {}, t.name), why ? h('span', {}, h('i', {}, 'Auto'), why) : '');
+  };
+  /** Players left on each side, and who is on their own. */
+  const headcount = () => {
+    const up = ([0, 1] as const).map((t) => m.f.filter((f) => f.team === t && f.hp > 0)), solo = up.findIndex((l, i) => l.length === 1 && up[1 - i].length > 0), tint = (t: 0 | 1) => `color:color-mix(in srgb, ${shade(t)} 60%, white)`;
+    const pips = (t: 0 | 1) => h('span', { class: 'pips', style: `--c:${shade(t)}` }, Array.from({ length: 5 }, (_, i) => h('i', { class: (t ? i < up[t].length : i >= 5 - up[t].length) ? 'on' : '' })));
+    const count = h('div', { class: 'count', 'aria-label': `${up[0].length} against ${up[1].length}` }, pips(0), h('b', {}, h('span', { style: tint(0) }, up[0].length), 'v', h('span', { style: tint(1) }, up[1].length)), pips(1));
+    // Takes the place of the round number, so the page never jumps.
+    return { count, solo: solo >= 0 && m.phase !== 'end' && h('small', { class: 'solo' }, up[0].length === up[1].length ? `${up[0][0].p.nick} against ${up[1][0].p.nick}` : `${up[solo][0].p.nick} alone against ${up[1 - solo].length}`) };
+  };
+  /** A banner for a 4K, an ace or a won clutch. Only rebuilt when it changes, so it animates once. */
+  let cheered: object | null = null;
+  const celebrate = (now: number) => {
+    const l = m.feats.filter((x) => x.round === now && m.t - x.t < 3.2), x = l.find((q) => q.kind === 'Ace') ?? l.at(-1) ?? null; if (x === cheered) return; cheered = x; cheer.hidden = !x; if (!x) return;
+    const left = m.alone[x.by.team], also = x.kind === 'Ace' && left > 1 && m.alive(x.by.team).every((f) => f === x.by);
+    cheer.className = `cheer ${x.kind === 'Ace' ? 'ace' : ''}`; cheer.style.setProperty('--c', shade(x.by.team)); cheer.replaceChildren(h('div', {}, face(x.by.p, shade(x.by.team), 58), h('div', {}, h('b', {}, x.kind === 'Clutch' ? `1v${x.n} clutch` : x.kind === 'Ace' ? 'Ace!' : '4K'), h('span', {}, x.kind === 'Clutch' ? `${x.by.p.nick} wins it alone` : x.kind === 'Ace' ? `${x.by.p.nick} took out all five${also ? `, winning a 1v${left}` : ''}` : `${x.by.p.nick} has four kills this round`))));
+  };
   canvas.onwheel = (e) => { e.preventDefault(); scene.move(0, 0, Math.exp(-e.deltaY * 0.0015), scale); drawTools(); };
   canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
   canvas.onpointermove = (e) => { if (!canvas.hasPointerCapture(e.pointerId) || (!e.movementX && !e.movementY)) return; const was = scene.auto, r = canvas.width / canvas.clientWidth; scene.move(e.movementX * r, e.movementY * r, 1, scale); if (was) drawTools(); };
@@ -170,18 +189,19 @@ function watch(m: Match) {
     const r = Math.min(2, devicePixelRatio || 1), w = Math.round(canvas.clientWidth * r), hh = Math.round(canvas.clientHeight * r);
     if (w && (canvas.width !== w || canvas.height !== hh)) { canvas.width = w; canvas.height = hh; }
     scale = scene.draw(g, paused || m.over ? 1 : acc / 0.1, dt, paused ? 0 : speed);
-    const t = Math.max(0, Math.ceil(m.clock)), key = [m.score, t, m.phase, m.tr, m.f.map((f) => [Math.round(f.hp), f.gun.id, inHand(f).mag, f.reload, f.nades.length, f.money, f.kit, f.quiet, f.blind > m.t, m.charge.by === f]), m.kills.length, m.t < 6].join();
+    const t = Math.max(0, Math.ceil(m.clock)), key = [m.score, t, m.phase, m.tr, m.f.map((f) => [Math.round(f.hp), f.gun.id, inHand(f).mag, f.reload, f.nades.length, f.money, f.kit, f.quiet, f.blind > m.t, m.charge.by === f]), m.kills.length, m.t < 6, m.round, m.feats.filter((x) => m.t - x.t < 3.2).length].join();
     // Bullets change many times a second, so refresh the panels at most ten times a second.
     if (key === shown || (performance.now() - painted < 100 && !m.over)) return;
     shown = key; painted = performance.now();
-    const using = m.sides[0][m.tr === 0 ? 'atk' : 'def'];
-    const side = (i: 0 | 1) => h('div', { class: 't' }, h('img', { src: crest(i ? C.foe(c, C.myGame(c)!).id : c.me, m.sides[i].tag, m.sides[i].color), alt: '', class: 'crest', style: 'height:50px' }), h('div', {}, m.sides[i].name, h('small', { style: `color:color-mix(in srgb, ${shade(i)} 60%, white)` }, `${m.tr === i ? 'TR' : 'CT'}, ${m.economy[i].kind.toLowerCase()}, $${money(m.economy[i].value)} of equipment`), h('small', { class: 'soft' }, i ? `Loss bonus $${money(m.economy[i].loss)}` : [`Loss bonus $${money(m.economy[i].loss)}. Plan: `, h('b', {}, using.name), m.sides[0].why?.[using.id] && ` (Auto: ${m.sides[0].why[using.id]})`])), h('span', { class: 's', style: `color:color-mix(in srgb, ${shade(i)} 65%, white)` }, m.score[i]));
-    board.replaceChildren(side(0), h('div', { class: 'mid' }, h('b', { class: m.phase === 'set' ? 'hot' : '' }, `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`), h('small', {}, m.phase === 'set' ? 'Bomb planted' : `Round ${m.round + (m.phase === 'end' ? 0 : 1)}, first to ${m.goal}`)), side(1));
+    const side = (i: 0 | 1) => h('div', { class: 't' }, h('img', { src: crest(i ? C.foe(c, C.myGame(c)!).id : c.me, m.sides[i].tag, m.sides[i].color), alt: '', class: 'crest', style: 'height:50px' }), h('div', {}, m.sides[i].name, h('small', { style: `color:color-mix(in srgb, ${shade(i)} 60%, white)` }, `${m.tr === i ? 'TR' : 'CT'}, ${m.economy[i].kind.toLowerCase()}, $${money(m.economy[i].value)} of equipment`), h('small', { class: 'soft' }, `Loss bonus $${money(m.economy[i].loss)}`)), h('span', { class: 's', style: `color:color-mix(in srgb, ${shade(i)} 65%, white)` }, m.score[i]));
+    const heads = headcount();
+    board.replaceChildren(side(0), h('div', { class: 'mid' }, h('b', { class: m.phase === 'set' ? 'hot' : '' }, `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`), heads.solo || h('small', {}, m.phase === 'set' ? 'Bomb planted' : `Round ${m.round + (m.phase === 'end' ? 0 : 1)}, first to ${m.goal}`), heads.count), side(1));
     L.replaceChildren(...m.f.filter((f) => f.team === 0).map(guy)); R.replaceChildren(...m.f.filter((f) => f.team === 1).map(guy));
     const now = m.phase === 'end' ? m.round - 1 : m.round, name = (f: Match['f'][number]) => h('b', { style: `color:color-mix(in srgb, ${shade(f.team)} 50%, white)` }, f.p.nick);
     feed.replaceChildren(...m.kills.filter((k) => k.round === now).slice(-5).map((k) => h('div', {}, name(k.by), h('img', { src: gunIcon(k.gun, k.gun in GUNS ? '#ffffff' : undefined), alt: k.gun in GUNS ? GUNS[k.gun as keyof typeof GUNS].name : k.gun }), k.head && h('img', { src: gearIcon('head', '#ffffff'), alt: 'headshot', class: 'hs' }), name(k.who))));
     call.hidden = m.phase !== 'end'; if (m.winner !== null) { const got = (t: number) => Math.max(...m.f.filter((f) => f.team === t).map((f) => f.income)); call.replaceChildren(`${m.sides[m.winner].name}: ${m.message}`, h('small', {}, `Round income up to $${money(got(0))} for ${m.sides[0].tag}, $${money(got(1))} for ${m.sides[1].tag}`)); }
     buys.hidden = m.t > 6 || m.phase !== 'live'; if (!buys.hidden) buys.replaceChildren(loadout(0), loadout(1)); markPlan();
+    celebrate(now);
     hist.replaceChildren(...m.log.map((x) => h('i', { style: `background:${SIDE_COLOR[x.side]}`, title: `${m.sides[x.winner].name}: ${x.how}` })));
   };
   const loop = (now: number) => {
@@ -192,12 +212,13 @@ function watch(m: Match) {
     if (m.over) { done = true; C.finishDay(c, m); save(); report(m); return; }
     requestAnimationFrame(loop);
   };
-  app.replaceChildren(h('div', { class: 'match' }, board, h('div', { class: 'pitch' }, L, h('div', { class: 'stage' }, canvas, feed, call, buys), R), hist, tools));
+  app.replaceChildren(h('div', { class: 'match' }, board, h('div', { class: 'pitch' }, L, h('div', { class: 'stage' }, canvas, feed, planTag, call, cheer, buys), R), hist, tools));
   drawTools(); scrollTo(0, 0); requestAnimationFrame(loop);
 }
+const tally = (l: string[]) => [...new Set(l)].map((x) => { const n = l.filter((y) => y === x).length; return n > 1 ? `${n} x ${x}` : x; }).join(', ');
 function report(m: Match) {
   const won = m.score[0] > m.score[1], best = m.f.reduce((a, b) => (m.rating(b) > m.rating(a) ? b : a));
-  const box = (i: 0 | 1) => h('section', { class: 'card' }, h('h2', {}, m.sides[i].name), h('table', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'n' }, 'Kills'), h('th', { class: 'n' }, 'Deaths'), h('th', { class: 'n' }, 'Damage per round'), h('th', { class: 'n' }, 'Rating')), m.f.filter((f) => f.team === i).sort((a, b) => m.rating(b) - m.rating(a)).map((f) => h('tr', {}, h('td', {}, h('span', { class: 'tm' }, face(f.p, m.sides[i].color, 32), f.p.nick)), h('td', { class: 'n' }, f.k), h('td', { class: 'n' }, f.d), h('td', { class: 'n' }, Math.round(f.dmg / m.round)), h('td', { class: 'n' }, m.rating(f).toFixed(2))))));
+  const box = (i: 0 | 1) => h('section', { class: 'card' }, h('h2', {}, m.sides[i].name), h('table', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'n' }, 'Kills'), h('th', { class: 'n' }, 'Deaths'), h('th', { class: 'n' }, 'Damage per round'), h('th', { class: 'n' }, 'Rating'), h('th', {}, 'Highlights')), m.f.filter((f) => f.team === i).sort((a, b) => m.rating(b) - m.rating(a)).map((f) => h('tr', {}, h('td', {}, h('span', { class: 'tm' }, face(f.p, m.sides[i].color, 32), f.p.nick)), h('td', { class: 'n' }, f.k), h('td', { class: 'n' }, f.d), h('td', { class: 'n' }, Math.round(f.dmg / m.round)), h('td', { class: 'n' }, m.rating(f).toFixed(2)), h('td', {}, tally(m.highlights(f)))))));
   app.replaceChildren(h('main', { class: 'wide' }, head(`${won ? 'Won' : 'Lost'} ${m.score[0]}-${m.score[1]} on ${m.arena.name}`, `Best player: ${best.p.nick}, rated ${m.rating(best).toFixed(2)}.`, btn('Continue', () => show('Office'), { class: 'go' })), h('div', { class: 'two' }, box(0), box(1))));
 }
 

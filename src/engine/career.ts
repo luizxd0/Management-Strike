@@ -222,6 +222,7 @@ export function finishDay(c: Career, m: Match | null) {
   }
   if (g && m) {
     learn(c.form, m);
+    for (const f of m.f) { const best = m.highlights(f).filter((x) => x !== '4K'); if (f.team === 0 && best.length) say(c, `${f.p.nick} against ${foe(c, g).name}: ${best.join(', ').replace(/^A/, 'a')}.`); }
     const k = `${foe(c, g).id}:${m.arena.id}`; c.notes[k] = scout(c.notes[k], m, findPlan);
     const won = m.score[0] > m.score[1];
     say(c, `${d.label}: ${won ? 'beat' : 'lost to'} ${foe(c, g).name} ${m.score[0]}-${m.score[1]} on ${m.arena.name}.`);

@@ -28,6 +28,8 @@ export interface Fighter {
 export interface Noise { x: number; y: number; t: number; by: Fighter; heard: boolean }
 export interface Shot { a: Pt; b: Pt; t: number; hit: boolean; by: Fighter; gun: GunId }
 export interface Kill { t: number; round: number; by: Fighter; who: Fighter; gun: GunId | Nade; head: boolean }
+/** Something worth a cheer: four or five kills in a round, or winning it alone against `n`. */
+export interface Feat { kind: '4K' | 'Ace' | 'Clutch'; by: Fighter; round: number; t: number; n: number }
 export interface Drop { x: number; y: number; held: Held | null; kit: boolean; nade: Nade | null }
 export interface Economy { kind: string; value: number; loss: number }
 const full = (gun: Gun): Held => ({ gun, mag: gun.mag, spare: gun.spare });
@@ -50,6 +52,7 @@ export class Match {
   /** What each team has heard but not seen: the place is only roughly right. */
   heard: [Map<Fighter, Pt & { t: number }>, Map<Fighter, Pt & { t: number }>] = [new Map(), new Map()];
   noises: Noise[] = []; private tick = 0;
+  feats: Feat[] = []; /** How many each team's last player faced when left alone, or 0. */ alone: [number, number] = [0, 0];
   onRound: (() => void) | null = null;
   go = false; first: 0 | 1; losses: [number, number] = [1, 1]; drops: Drop[] = []; pickups: { t: number; by: Fighter; what: string }[] = []; economy: [Economy, Economy] = [{ kind: '', value: 0, loss: 0 }, { kind: '', value: 0, loss: 0 }];
 
@@ -68,7 +71,7 @@ export class Match {
   stat(f: Fighter, s: keyof Player['stats']) { return f.p.stats[s] * (0.86 + 0.14 * f.p.energy / 100); }
 
   private startRound() {
-    this.onRound?.();
+    this.alone = [0, 0]; this.onRound?.();
     const a = this.arena, atk = this.attackers;
     this.tr = atk;
     if (this.round === 12 || (this.round >= 24 && this.round % 3 === 0)) this.losses = [1, 1];
@@ -419,6 +422,8 @@ export class Match {
       if (e.team === this.tr) for (const x of this.f) if (x.team !== e.team) this.pay(x, PAY.teamKill);
     }
     this.kills.push({ t: this.t, round: this.round, by: f, who: e, gun: how, head }); f.stalk = null;
+    if (f.team !== e.team) { const n = this.kills.filter((k) => k.round === this.round && k.by === f && k.who.team !== f.team).length; if (n > 3) this.feats.push({ kind: n > 4 ? 'Ace' : '4K', by: f, round: this.round, t: this.t, n }); }
+    if (this.alive(e.team).length === 1) this.alone[e.team] = this.alive((1 - e.team) as 0 | 1).length;
     this.spill(e);
     this.seen[(1 - e.team) as 0 | 1].delete(e); this.heard[(1 - e.team) as 0 | 1].delete(e);
     if (this.charge.by === e) { if (this.charge.state === 'held') Object.assign(this.charge, { state: 'down', x: e.x, y: e.y }); this.charge.by = null; this.charge.work = 0; }
@@ -678,6 +683,8 @@ export class Match {
       else if (!(how === 'Time ran out' && f.hp > 0)) this.pay(f, consolation);
       if (f.hp > 0) this.grab(f, f.team === w ? 10 : 1.3);
     }
+    // Only counts if they were still outnumbered when left alone, and won it.
+    if (this.alone[w] > 1) { const by = this.alive(w)[0] ?? (this.kills.filter((k) => k.round === this.round && k.who.team === w).at(-1)?.who); if (by) this.feats.push({ kind: 'Clutch', by, round: this.round, t: this.t, n: this.alone[w] }); }
     this.losses[l] = Math.min(4, this.losses[l] + 1); this.losses[w] = Math.max(0, this.losses[w] - 1);
     this.score[w]++; const used = (t: 0 | 1) => this.sides[t][t === this.tr ? 'atk' : 'def'].id;
     this.log.push({ winner: w, how, side: w === this.tr ? 'atk' : 'def', plan: [used(0), used(1)], value: [this.economy[0].value, this.economy[1].value] });
@@ -685,6 +692,11 @@ export class Match {
     this.winner = w; this.message = how; this.phase = 'end'; this.endT = this.t + 3;
   }
 
+  /** A player's highlights in this match, best first. A round with an ace does not also count as a 4K. */
+  highlights(f: Fighter): string[] {
+    const own = this.feats.filter((x) => x.by === f), aces = own.filter((x) => x.kind === 'Ace'), fours = own.filter((x) => x.kind === '4K' && !aces.some((a) => a.round === x.round));
+    return [...aces.map(() => 'Ace'), ...own.filter((x) => x.kind === 'Clutch').sort((a, b) => b.n - a.n).map((x) => `1v${x.n} clutch`), ...fours.map(() => '4K')];
+  }
   /** Runs to the end of the current round, or of the whole match. */
   skip(all: boolean) {
     const from = this.round;

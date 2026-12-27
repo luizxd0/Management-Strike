@@ -61,3 +61,10 @@ test('attackers go after a defuser they cannot see, at any skill', () => {
     assert.ok(stopped >= tries * 0.9, `skill ${v}: ${stopped} of ${tries} defuses were contested`);
   }
 });
+test('4Ks, aces and clutches are recorded once and for the right player', () => {
+  const m = match(60) as any; m.step(); const [a, b] = [0, 1].map((t) => m.f.filter((f: Fighter) => f.team === t)), kill = (by: Fighter, who: Fighter) => m.hurt(who, 999, by, 'ak47', false);
+  for (let i = 1; i < 5; i++) kill(b[0], a[i]); assert.deepEqual(m.highlights(b[0]), ['4K']); assert.deepEqual(m.alone, [5, 0]);
+  for (const x of b) kill(a[0], x); m.rules(); assert.equal(m.winner, 0); assert.deepEqual(m.highlights(a[0]), ['Ace', '1v5 clutch']); assert.deepEqual(m.highlights(a[1]), []);
+  const n = match(60) as any; n.step(); const [c, d] = [0, 1].map((t) => n.f.filter((f: Fighter) => f.team === t)); for (let i = 1; i < 5; i++) { n.hurt(d[i], 999, c[0], 'ak47', false); n.hurt(c[i], 999, d[0], 'ak47', false); }
+  n.hurt(d[0], 999, c[0], 'ak47', false); n.rules(); assert.ok(!n.feats.some((x: any) => x.kind === 'Clutch'), 'never outnumbered when left alone with one opponent');
+});
