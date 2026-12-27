@@ -11,6 +11,8 @@ export function h(tag: string, at: Record<string, any> = {}, ...kids: Kid[]): an
   kids.forEach(put);
   return el;
 }
+/** Replaces what an element holds, skipping empty entries the way h() does. */
+export const fill = (el: HTMLElement, ...kids: Kid[]) => el.replaceChildren(...h('div', {}, kids).childNodes);
 export const btn = (label: Kid, onclick: () => void, at = {}) => h('button', { type: 'button', onclick, ...at }, label);
 export const choose = (opts: [string, string][], now: string, fn: (v: string) => void, label: string) => { const s = h('select', { 'aria-label': label, onchange: () => fn(s.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === now }, t))); return s; };
 export const money = (n: number) => Math.round(n).toLocaleString('en');

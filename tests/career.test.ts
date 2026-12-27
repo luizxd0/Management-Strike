@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TIERS, SQUAD_MIN, acceptOffer, asking, blocked, buildMatch, draftMap, finishDay, mine, myGame, newCareer, parseSave, release, sign, squad, table, today, type Career } from '../src/engine/career.ts';
+import { COUNTRIES, NATIONAL, TIERS, SQUAD_MIN, acceptOffer, asking, bestFive, blocked, nation, ready, swap, buildMatch, draftMap, finishDay, mine, myGame, newCareer, parseSave, release, sign, squad, table, today, type Career } from '../src/engine/career.ts';
 import { overall } from '../src/engine/types.ts';
 
 function healthy(c: Career) {
@@ -43,3 +43,29 @@ test('transfers move the player and the money', () => {
   assert.equal(release(c, me.ids[0]), false, 'cannot go below five');
 });
 test('damaged saves are rejected', () => { assert.throws(() => parseSave('{"v":1}')); assert.throws(() => parseSave('nope')); });
+test('a team counts as from a country once three starters share it', () => {
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 5), me = mine(c), five = squad(c, me); assert.equal(NATIONAL, 3);
+  ['BRA', 'BRA', 'DNK', 'FRA', 'KOR'].forEach((x, i) => { five[i].country = x; }); assert.equal(nation(c, me), null);
+  five[2].country = 'BRA'; assert.equal(nation(c, me), 'BRA');
+  me.money = 1e6; const sixth = c.free.find((i) => !blocked(c, i))!; c.players[sixth].country = 'POL'; assert.ok(sign(c, sixth)); assert.equal(nation(c, me), 'BRA', 'the bench does not count');
+  assert.ok(swap(c, sixth, five[0].id)); assert.equal(nation(c, me), null); assert.equal(me.ids[0], sixth); assert.equal(me.ids[5], five[0].id); healthy(c);
+  assert.equal(swap(c, sixth, sixth), false); assert.equal(swap(c, sixth, c.free[0]), false);
+});
+test('most computer teams have a home country, also in older saves, and your team is left alone', () => {
+  const homes = (c: Career) => c.teams.filter((t) => t.id !== c.me && nation(c, t)).length;
+  for (const seed of [1, 2, 3]) {
+    const c = newCareer('Test Five', 'TST', '#1f5fa8', seed); assert.ok(homes(c) >= 20 && homes(c) <= 37, `${homes(c)} of 39`);
+    // An older save: countries at random, and one name edited by hand.
+    const old = JSON.parse(JSON.stringify(c)) as Career; delete old.homes; const names: Record<string, string> = { BRA: 'Caio Moura', DNK: 'Mads Holt', FRA: 'Theo Garnier', POL: 'Marek Lis', FIN: 'Eero Salo' }, ks = Object.keys(names);
+    for (const t of old.teams) t.ids.forEach((i, k) => { old.players[i].country = ks[k % 5]; old.players[i].name = names[ks[k % 5]]; }); for (const t of old.teams) old.players[t.ids[0]].name = 'My Own Name';
+    const now = parseSave(JSON.stringify(old)); assert.ok(homes(now) >= 15, `${homes(now)} of 39 after loading`); assert.deepEqual(squad(now, mine(now)), squad(old, mine(old))); for (const t of now.teams) { assert.equal(now.players[t.ids[0]].name, 'My Own Name'); assert.equal(now.players[t.ids[0]].country, 'BRA'); } healthy(now);
+    assert.deepEqual(parseSave(JSON.stringify(now)).players, now.players, 'only once'); for (const p of Object.values(c.players)) assert.ok(COUNTRIES.includes(p.country));
+  }
+});
+test('best five fields the strongest, and those already playing keep their number', () => {
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 11), me = mine(c); me.money = 1e6; for (const p of squad(c, me)) for (const k of Object.keys(p.stats)) (p.stats as any)[k] = 40;
+  const id = c.free.find((i) => !blocked(c, i))!; assert.ok(sign(c, id)); for (const k of Object.keys(c.players[id].stats)) (c.players[id].stats as any)[k] = 55;
+  const weak = me.ids[2]; for (const k of Object.keys(c.players[weak].stats)) (c.players[weak].stats as any)[k] = 30; const before = [...me.ids];
+  assert.ok(bestFive(c)); assert.deepEqual(me.ids, [before[0], before[1], id, before[3], before[4], weak]); assert.equal(bestFive(c), false);
+  c.players[id].energy = 20; assert.ok(ready(c.players[id]) < overall(c.players[id]));
+});

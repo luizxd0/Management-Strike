@@ -19,6 +19,8 @@ export interface Career {
   form: Record<string, Form>;
   /** What you have seen of each opponent, by team and map. */
   notes: Record<string, Notes>;
+  /** Set once the computer teams have home countries. */
+  homes?: boolean;
 }
 /** Index 0 is the top. New managers start at the bottom, in Tier 4. */
 export const TIERS = ['Tier S', 'Tier 1', 'Tier 2', 'Tier 3', 'Tier 4'];
@@ -39,19 +41,25 @@ const PEOPLE: Record<string, [string[], string[]]> = {
   FRA: [['Theo', 'Remy', 'Bastien', 'Loic'], ['Garnier', 'Vasseur', 'Colin', 'Maret']], TUR: [['Emre', 'Kaan', 'Deniz', 'Baris'], ['Aydin', 'Koc', 'Tekin', 'Uslu']],
   FIN: [['Eero', 'Niko', 'Onni', 'Veeti'], ['Salo', 'Laine', 'Harju', 'Koivu']], KOR: [['Minho', 'Jisung', 'Taeyang', 'Dohyun'], ['Baek', 'Seo', 'Noh', 'Ryu']],
   ARG: [['Bruno', 'Lautaro', 'Ciro', 'Joaquin'], ['Sosa', 'Ledesma', 'Vera', 'Quiroga']], CAN: [['Owen', 'Miles', 'Jude', 'Reid'], ['Tremblay', 'Walsh', 'Kerr', 'Doyle']],
+  SWE: [['Axel', 'Nils', 'Viggo', 'Sixten'], ['Ekberg', 'Norrby', 'Sand', 'Hallin']], DEU: [['Jonas', 'Felix', 'Till', 'Moritz'], ['Kessler', 'Vogt', 'Reimann', 'Brandner']],
+  ESP: [['Iker', 'Pablo', 'Unai', 'Alvaro'], ['Rivas', 'Lozano', 'Cano', 'Soler']], USA: [['Mason', 'Cole', 'Wyatt', 'Tyler'], ['Harlan', 'Brooks', 'Whitlow', 'Pruitt']],
+  UKR: [['Taras', 'Bohdan', 'Danylo', 'Orest'], ['Koval', 'Melnyk', 'Bondar', 'Hrytsenko']],
 };
+export const COUNTRIES = Object.keys(PEOPLE);
+/** How many of a starting five must share a country for the team to count as from there. */
+export const NATIONAL = 3;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const pick = <X>(r: Rng, xs: readonly X[]) => xs[Math.floor(r() * xs.length)];
 const bell = (r: Rng) => (r() + r() + r() - 1.5) / 1.5;
 export const clock = (c: Career) => `Season ${c.season}, day ${Math.min(c.day + 1, c.days.length)}`;
 const say = (c: Career, text: string) => { c.news.unshift({ day: clock(c), text }); c.news.length = Math.min(c.news.length, 60); };
 
-function makePlayer(c: Career, r: Rng, level: number, role: Player['role']): Player {
+function makePlayer(c: Career, r: Rng, level: number, role: Player['role'], from = ''): Player {
   const used = new Set(Object.values(c.players).map((p) => p.nick));
   let nick = '';
   do nick = pick(r, HEAD) + pick(r, TAIL); while (used.has(nick) && used.size < HEAD.length * TAIL.length);
   if (used.has(nick)) nick += c.nextId;
-  const country = pick(r, Object.keys(PEOPLE)), [first, last] = PEOPLE[country], age = 17 + Math.floor(r() * 15);
+  const country = from || pick(r, COUNTRIES), [first, last] = PEOPLE[country], age = 17 + Math.floor(r() * 15);
   const lean: Partial<Record<Stat, number>> = { Entry: { reflex: 6, strategy: -5 }, Marksman: { aim: 6, teamplay: -4 }, Support: { utility: 9, teamplay: 5, aim: -5 }, Lurker: { nerve: 8, teamplay: -5 }, Captain: { strategy: 10, aim: -6 } }[role];
   const stats = Object.fromEntries(STATS.map((s) => [s, clamp(Math.round(level + (lean[s] ?? 0) + bell(r) * 9), 15, 97)])) as Record<Stat, number>;
   const p: Player = { id: c.nextId++, nick, name: `${pick(r, first)} ${pick(r, last)}`, country, age, role, stats, potential: 0, energy: 100, focus: 'aim', kills: 0, deaths: 0, matches: 0 };
@@ -60,13 +68,25 @@ function makePlayer(c: Career, r: Rng, level: number, role: Player['role']): Pla
   return p;
 }
 
+/** Most teams grow around one country. The rest are mixed. */
+const homeOf = (r: Rng) => (r() < 0.75 ? pick(r, COUNTRIES) : '');
+/** Careers from before teams had countries: gives the computer teams a home, once. Your own players, and any name you edited, stay as they are. */
+function settle(c: Career) {
+  const r = rngFrom({ s: c.rng.s ^ 0x5f3759df });
+  for (const t of c.teams) {
+    const home = t.id === c.me ? '' : homeOf(r); if (!home) continue;
+    for (const p of squad(c, t)) { const names = PEOPLE[p.country], [a, b, more] = p.name.split(' '); if (r() < 0.75 && p.country !== home && !more && names?.[0].includes(a) && names[1].includes(b)) { p.country = home; p.name = `${pick(r, PEOPLE[home][0])} ${pick(r, PEOPLE[home][1])}`; } }
+  }
+  c.homes = true;
+}
 export function newCareer(name: string, tag: string, color: string, seed: number): Career {
   useMaps([]);
-  const c: Career = { v: 1, custom: [], form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length, tactics: [], plan: {}, listed: [], offers: [], news: [], intensity: 'normal', practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
+  const c: Career = { v: 1, homes: true, custom: [], form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length, tactics: [], plan: {}, listed: [], offers: [], news: [], intensity: 'normal', practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
   const r = rngFrom(c.rng), level = [78, 69, 60, 52, 44];
   [...TEAMS, name].forEach((n, i) => {
     const div = Math.floor(i / 8), mine = i === TEAMS.length, base = level[div] + bell(r) * 4 - (mine ? 1 : 0);
-    const ids = ROLES.map((role) => makePlayer(c, r, base + bell(r) * 4, role).id);
+    const home = mine ? '' : homeOf(r);
+    const ids = ROLES.map((role) => makePlayer(c, r, base + bell(r) * 4, role, r() < 0.75 ? home : '').id);
     c.teams.push({ id: i, name: n, tag: mine ? tag : n.split(' ').map((w) => w[0]).join('').padEnd(3, n.slice(1).toUpperCase()).slice(0, 3).toUpperCase(), color: mine ? color : COLORS[i % COLORS.length], div, ids,
       money: mine ? 40000 : [500000, 220000, 110000, 60000, 30000][div], fans: [70000, 26000, 9000, 3000, 900][div], maps: Object.fromEntries(ARENAS.map((a) => [a.id, Math.round(35 + r() * 45)])), won: 0, lost: 0, diff: 0, cups: 0, titles: 0 });
   });
@@ -102,6 +122,24 @@ export const table = (c: Career, div: number) => c.teams.filter((t) => t.div ===
 export const mine = (c: Career) => c.teams[c.me];
 export const squad = (c: Career, t: Team) => t.ids.map((i) => c.players[i]);
 export const strength = (c: Career, t: Team) => squad(c, t).slice(0, 5).reduce((n, p) => n + overall(p), 0) / 5;
+/** The country a team counts as from: the one at least three of its starting five share, or null for an international team. */
+export function nation(c: Career, t: Team): string | null {
+  const n: Record<string, number> = {}; for (const p of squad(c, t).slice(0, 5)) n[p.country] = (n[p.country] ?? 0) + 1;
+  return Object.keys(n).find((k) => n[k] >= NATIONAL) ?? null;
+}
+/** Two players of your squad trade places. The first five places play. */
+export function swap(c: Career, a: number, b: number): boolean {
+  const { ids } = mine(c), i = ids.indexOf(a), j = ids.indexOf(b); if (i < 0 || j < 0 || i === j) return false;
+  [ids[i], ids[j]] = [ids[j], ids[i]]; return true;
+}
+/** What a player is worth today: tired players perform worse. */
+export const ready = (p: Player) => overall(p) * (0.86 + 0.14 * p.energy / 100);
+/** Fields the five in best shape. Anyone already playing keeps their number. */
+export function bestFive(c: Career): boolean {
+  const { ids } = mine(c), best = [...ids].sort((a, b) => ready(c.players[b]) - ready(c.players[a])).slice(0, 5), fresh = best.filter((x) => ids.indexOf(x) > 4); if (!fresh.length) return false;
+  for (const out of ids.slice(0, 5).filter((x) => !best.includes(x))) swap(c, out, fresh.shift()!);
+  return true;
+}
 export const today = (c: Career): Day | undefined => c.days[c.day];
 export const myGame = (c: Career, d = today(c)) => d?.games.find((g) => g.a === c.me || g.b === c.me);
 export const foe = (c: Career, g: Fixture) => c.teams[g.a === c.me ? g.b : g.a];
@@ -293,7 +331,8 @@ export function sign(c: Career, id: number): boolean {
 /** A computer team that loses a player takes the free agent closest to that level. */
 function refill(c: Career, t: Team, lost: Player) {
   if (!c.free.length) c.free.push(makePlayer(c, rngFrom(c.rng), overall(lost) - 3, lost.role).id);
-  const id = c.free.reduce((m, x) => (Math.abs(overall(c.players[x]) - overall(lost)) < Math.abs(overall(c.players[m]) - overall(lost)) ? x : m));
+  // Someone from the same country is worth a few points of difference.
+  const home = nation(c, t) ?? lost.country, gap = (x: number) => Math.abs(overall(c.players[x]) - overall(lost)) + (c.players[x].country === home ? 0 : 5), id = c.free.reduce((m, x) => (gap(x) < gap(m) ? x : m));
   c.free.splice(c.free.indexOf(id), 1); t.ids.push(id);
 }
 export function release(c: Career, id: number): boolean {
@@ -331,7 +370,7 @@ function market(c: Career, r: Rng) {
   // Computer teams improve through free agency now and then.
   if (r() < 0.5 && c.free.length) {
     const t = pick(r, c.teams.filter((x) => x.id !== c.me)), worst = squad(c, t).reduce((m, p) => (overall(p) < overall(m) ? p : m));
-    const up = c.free.map((i) => c.players[i]).filter((p) => overall(p) > overall(worst) + 2 && overall(p) < overall(worst) + 14)[0];
+    const up = c.free.map((i) => c.players[i]).filter((p) => overall(p) > overall(worst) + 2 && overall(p) < overall(worst) + 14).sort((a, b) => +(b.country === worst.country) - +(a.country === worst.country))[0];
     if (up) { c.free.splice(c.free.indexOf(up.id), 1, worst.id); t.ids.splice(t.ids.indexOf(worst.id), 1, up.id); }
   }
 }
@@ -353,7 +392,7 @@ function endSeason(c: Career, r: Rng) {
   }
   // Older players retire from free agency and newcomers take their place.
   c.free = c.free.filter((id) => { const out = c.players[id].age > 33; if (out) delete c.players[id]; return !out; });
-  for (const t of c.teams) if (t.id !== c.me) for (const p of squad(c, t)) if (p.age > 34) { t.ids.splice(t.ids.indexOf(p.id), 1, makePlayer(c, r, overall(p) - 2, p.role).id); delete c.players[p.id]; }
+  for (const t of c.teams) if (t.id !== c.me) for (const p of squad(c, t)) if (p.age > 34) { t.ids.splice(t.ids.indexOf(p.id), 1, makePlayer(c, r, overall(p) - 2, p.role, p.country).id); delete c.players[p.id]; }
   while (c.free.length < 45) { const p = makePlayer(c, r, 36 + r() * 32, pick(r, ROLES)); p.age = 17 + Math.floor(r() * 5); c.free.push(p.id); }
   c.season++;
   schedule(c, r);
@@ -373,6 +412,7 @@ export function parseSave(text: string): Career {
   // Saves from before Auto tactics start with a clean record.
   c.form = Object.fromEntries(Object.entries(c.form ?? {}).filter(([, f]) => f && [f.n, f.w, f.e, f.s].every(Number.isFinite)));
   c.notes = Object.fromEntries(Object.entries(c.notes ?? {}).filter(([, n]) => Array.isArray(n) && n.length === 4 && n.every(Number.isFinite)));
+  if (!c.homes) settle(c);
   syncMaps(c);
   return c;
 }

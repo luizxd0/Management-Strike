@@ -1,0 +1,53 @@
+// The transfer market: a list to browse on the left, and one player compared with yours at the side.
+import * as C from './engine/career.ts';
+import { ROLES, STATS, STAT_INFO, overall, type Player, type Stat } from './engine/types.ts';
+import { countryName } from './flags.ts';
+import { face, flag, gap, grade, skill, teamName } from './parts.ts';
+import { btn, choose, fill, h, head, money, toast, type Ctx, type Kid } from './ui.ts';
+
+let role = '', from = 'can', sort = 'overall', country = '', find = '', sel = -1, versus = -1;
+const SHOWN = 60, isStat = (k: string): k is Stat => (STATS as readonly string[]).includes(k);
+export function marketPage(ctx: Ctx): Kid {
+  const { c } = ctx, me = C.mine(c), team = C.squad(c, me), owner = new Map(c.teams.flatMap((t) => t.ids.map((i) => [i, t] as const)));
+  const act = (fn: () => unknown, bad = 'That is not possible right now.') => { if (fn() === false) toast(bad); ctx.save(); ctx.show(); };
+  /** Who a newcomer would compete with: your starter in that role, or else your weakest starter. */
+  const rival = (p: Player) => { const five = team.slice(0, 5); return five.find((x) => x.role === p.role) ?? five.reduce((a, b) => (overall(b) < overall(a) ? b : a)); };
+  const by: Record<string, (p: Player) => number> = { overall, potential: (p) => p.potential, age: (p) => -p.age, wage: (p) => -C.wage(p), fee: (p) => -C.asking(c, p.id), gain: (p) => overall(p) - overall(rival(p)) };
+  const box = h('div', { class: 'card scroll list' }), side = h('aside', { class: 'card detail', 'aria-label': 'Selected player' }), bar = h('div', { class: 'filters' });
+
+  const draw = () => {
+    const key = isStat(sort) ? (p: Player) => p.stats[sort as Stat] : by[sort], q = find.trim().toLowerCase();
+    const all = Object.values(c.players).filter((p) => !me.ids.includes(p.id) && (!role || p.role === role) && (!country || p.country === country) && (!q || `${p.nick} ${p.name} ${owner.get(p.id)?.name ?? ''}`.toLowerCase().includes(q)) && (from === 'all' || (from === 'free' ? !owner.has(p.id) : !C.blocked(c, p.id))))
+      .map((p) => [p, key(p)] as const).sort((a, b) => b[1] - a[1] || overall(b[0]) - overall(a[0])).map(([p]) => p), list = all.slice(0, SHOWN);
+    if (!list.some((p) => p.id === sel)) { sel = list[0]?.id ?? -1; versus = -1; }
+    const seg = (opts: [string, string][], now: string, set: (v: string) => void) => h('div', { class: 'seg' }, opts.map(([v, t]) => btn(t, () => { set(v); draw(); }, { 'aria-pressed': v === now })));
+    // The search box is kept as it is, so typing is never interrupted.
+    bar.querySelector('.picks')!.replaceChildren(seg([['can', 'I can sign'], ['free', 'Free agents'], ['all', 'Everyone']], from, (v) => { from = v; }), seg([['', 'Any role'], ...ROLES.map((r): [string, string] => [r, r])], role, (v) => { role = v; }),
+      choose([['', 'Any country'], ...C.COUNTRIES.map((k): [string, string] => [k, countryName(k)]).sort((a, b) => a[1].localeCompare(b[1]))], country, (v) => { country = v; draw(); }, 'Country'),
+      choose([['overall', 'Best overall'], ['gain', 'Biggest improvement'], ['potential', 'Most potential'], ['fee', 'Lowest fee'], ['wage', 'Lowest wage'], ['age', 'Youngest'], ...STATS.map((s): [string, string] => [s, `Best ${STAT_INFO[s][0].toLowerCase()}`])], sort, (v) => { sort = v; draw(); }, 'Sort by'));
+    const th = (k: string, label: string, n = true) => h('th', { class: n ? 'n' : '', 'aria-sort': sort === k ? 'descending' : undefined }, h('button', { type: 'button', class: 'sort', title: 'Sort by this', onclick: () => { sort = k; draw(); } }, label));
+    fill(box, list.length ? h('table', { class: 'pick' }, h('thead', {}, h('tr', {}, h('th', {}, 'Player'), h('th', {}, 'Role'), th('overall', 'Overall'), th('potential', 'Can reach'), isStat(sort) && th(sort, STAT_INFO[sort][0]), th('gain', 'Against yours'), h('th', {}, 'Team'), th('wage', 'Wage'), th('fee', 'Fee'))),
+      h('tbody', {}, list.map((p) => { const t = owner.get(p.id), no = from !== 'can' && C.blocked(c, p.id); return h('tr', { class: [p.id === sel && 'picked', no && 'no'].filter(Boolean).join(' '), title: no || undefined, onclick: () => { sel = p.id; versus = -1; draw(); } },
+        h('td', {}, h('span', { class: 'tm' }, face(p, t?.color ?? '#6b7280', 34), h('span', {}, h('button', { type: 'button', class: 'nick', 'aria-pressed': p.id === sel }, flag(p.country), p.nick), h('small', {}, `Age ${p.age}`)))),
+        h('td', {}, p.role), h('td', { class: 'n' }, grade(overall(p))), h('td', { class: 'n' }, p.potential), isStat(sort) && h('td', { class: 'n' }, grade(p.stats[sort])), h('td', { class: 'n' }, gap(Math.round(overall(p)) - Math.round(overall(rival(p))))), h('td', {}, t ? teamName(c, t) : h('span', { class: 'soft' }, 'Free agent')), h('td', { class: 'n' }, money(C.wage(p))), h('td', { class: 'n' }, money(C.asking(c, p.id)))); })))
+      : h('p', {}, 'Nobody matches. Try showing everyone, or clear the search.'), all.length > SHOWN && h('p', { class: 'soft hint' }, `Showing ${SHOWN} of ${all.length}. Narrow it down with the filters.`));
+    detail();
+  };
+  const detail = () => {
+    const p = c.players[sel]; side.hidden = !p; if (!p) return;
+    const t = owner.get(sel), mineP = c.players[versus] && me.ids.includes(versus) ? c.players[versus] : rival(p), no = C.blocked(c, sel), fee = C.asking(c, sel), starts = me.ids.indexOf(mineP.id) < 5;
+    const fact = (k: string, v: Kid) => h('div', {}, h('dt', {}, k), h('dd', {}, v)), sign = (start: boolean) => act(() => { if (!C.sign(c, p.id)) return false; if (start) C.swap(c, p.id, mineP.id); toast(start ? `${p.nick} signed and starts. ${mineP.nick} moves to the bench.` : `${p.nick} signed and is on your bench.`); });
+    fill(side,
+      h('div', { class: 'id' }, face(p, t?.color ?? '#6b7280', 84), h('div', {}, h('h2', {}, p.nick), h('div', {}, p.name), h('small', { class: 'tm' }, flag(p.country), `${countryName(p.country)}, age ${p.age}`), h('small', {}, p.role)), h('div', { class: 'big' }, Math.round(overall(p)), h('small', {}, `can reach ${p.potential}`))),
+      h('div', { class: 'team' }, t ? teamName(c, t) : 'Free agent'),
+      h('label', { class: 'field' }, 'Compare with', choose(team.map((x, i): [string, string] => [String(x.id), `${x.nick}, ${x.role}, ${Math.round(overall(x))}${i > 4 ? ' (bench)' : ''}`]), String(mineP.id), (v) => { versus = +v; detail(); }, 'Compare with')),
+      h('div', { class: 'skills vs' }, STATS.map((s) => skill(s, p.stats[s], mineP.stats[s]))), h('small', {}, `The white mark is ${mineP.nick}.`),
+      h('dl', { class: 'facts' }, fact('Fee', money(fee)), fact('Wage per match day', money(C.wage(p))), fact('Left in the bank', h('span', { class: me.money < fee ? 'minus' : '' }, money(me.money - fee)))),
+      no ? h('p', { class: 'warn' }, no === 'Wants a higher tier' ? `${p.nick} wants to play in a higher tier. Get promoted first.` : no === 'Too expensive' ? `You are ${money(fee - me.money)} short.` : 'Your squad is full. Sell or release someone first.') : [btn(`Sign for ${money(fee)}`, () => sign(false), { class: 'go wideb' }), starts && btn(`Sign and start instead of ${mineP.nick}`, () => sign(true), { class: 'wideb' })],
+      no && me.ids.length >= C.SQUAD_MAX && btn('Open your squad', () => ctx.show('Squad'), { class: 'wideb' }));
+  };
+  bar.append(h('input', { type: 'search', placeholder: 'Search player or team', 'aria-label': 'Search player or team', value: find, oninput: (e: any) => { find = e.target.value; draw(); } }), h('div', { class: 'picks' })); draw();
+  return [head('Market', `${money(me.money)} in the bank. ${me.ids.length} of ${C.SQUAD_MAX} squad places used.`),
+    c.offers.length > 0 && h('section', { class: 'card offers' }, h('h2', {}, 'Offers for your players'), c.offers.map((o) => { const p = c.players[o.player], v = C.value(p), d = Math.round((100 * (o.fee - v)) / v); return h('div', { class: 'offer' }, face(p, me.color, 38), h('div', {}, h('b', {}, `${money(o.fee)} for ${p.nick}`), h('small', {}, 'From ', c.teams[o.team].name, `. ${d === 0 ? 'Exactly' : `${Math.abs(d)}% ${d > 0 ? 'above' : 'below'}`} their value of ${money(v)}.`)), btn('Accept', () => act(() => C.acceptOffer(c, o), 'You need at least five players left.'), { class: 'go', disabled: me.ids.length <= C.SQUAD_MIN, title: me.ids.length <= C.SQUAD_MIN ? 'You need at least five players left' : undefined }), btn('Decline', () => act(() => { c.offers = c.offers.filter((x) => x !== o); }))); })),
+    bar, h('div', { class: 'people' }, box, side)];
+}
