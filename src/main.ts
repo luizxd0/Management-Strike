@@ -13,6 +13,7 @@ import { btn, choose, h, head, money, toast, type Ctx, type Kid } from './ui.ts'
 import { badge, face, flag, teamName } from './parts.ts';
 import { squadPage } from './squad.ts';
 import { marketPage } from './market.ts';
+import { reportPage } from './report.ts';
 
 // Careers from before the game was renamed are still found under the old key.
 const app = document.getElementById('app')!, KEY = 'management-strike', OLD_KEY = 'eco-round';
@@ -114,18 +115,25 @@ function watch(m: Match) {
     h('div', { class: 'grp view' }, toggle('Vision', 'cones'), toggle('Footsteps', 'steps'), toggle('Weapon names', 'labels'), toggle('Follow action', 'auto'))); marked = ''; markPlan(); };
   /** Lights up the plan being played right now. */
   let marked = '';
+  /** The team on the left of the screen: the one that starts on the left of the map, so it changes at half-time. Where teams start above and below each other, yours. */
+  let left: 0 | 1 = 0, sided = -1;
+  const takeSides = () => {
+    if (sided === m.tr) return; const { atk, def } = m.arena, gap = m.tr === 0 ? atk.x - def.x : def.x - atk.x;
+    if (sided >= 0 && !m.over) toast('The teams change sides.'); sided = m.tr; left = gap > 6 ? 1 : 0;
+  };
   const markPlan = () => {
     const side = m.tr === 0 ? 'atk' : 'def', t = m.sides[0][side], k = `${side}${!!t.eco}`, why = m.sides[0].why?.[t.id], key = [k, t.id, why, m.round].join(); if (key === marked) return; marked = key;
     for (const el of tools.querySelectorAll('[data-k]') as NodeListOf<HTMLElement>) { const now = el.dataset.k === k, auto = el.querySelector('option[value="auto"]'); el.classList.toggle('now', now); if (auto) auto.textContent = now && why ? `Auto: ${t.name}` : 'Auto'; }
     planTag.style.setProperty('--c', shade(0)); planTag.replaceChildren(h('small', {}, `${t.eco ? 'Eco ' : ''}${side === 'atk' ? 'attack' : 'defence'} plan`.replace(/^./, (x) => x.toUpperCase()), why && h('i', {}, 'Auto')), h('b', {}, t.name), why ? h('span', { title: why }, why) : '');
   };
+  const other = () => (1 - left) as 0 | 1;
   /** Players left on each side, and who is on their own. */
   const headcount = () => {
     const up = ([0, 1] as const).map((t) => m.f.filter((f) => f.team === t && f.hp > 0)), solo = up.findIndex((l, i) => l.length === 1 && up[1 - i].length > 0), tint = (t: 0 | 1) => `color:color-mix(in srgb, ${shade(t)} 60%, white)`;
-    const pips = (t: 0 | 1) => h('span', { class: 'pips', style: `--c:${shade(t)}` }, Array.from({ length: 5 }, (_, i) => h('i', { class: (t ? i < up[t].length : i >= 5 - up[t].length) ? 'on' : '' })));
-    const count = h('div', { class: 'count', 'aria-label': `${up[0].length} against ${up[1].length}` }, pips(0), h('b', {}, h('span', { style: tint(0) }, up[0].length), 'v', h('span', { style: tint(1) }, up[1].length)), pips(1));
+    const pips = (t: 0 | 1) => h('span', { class: 'pips', style: `--c:${shade(t)}` }, Array.from({ length: 5 }, (_, i) => h('i', { class: (t !== left ? i < up[t].length : i >= 5 - up[t].length) ? 'on' : '' })));
+    const count = h('div', { class: 'count', 'aria-label': `${up[left].length} against ${up[1 - left].length}` }, pips(left), h('b', {}, h('span', { style: tint(left) }, up[left].length), 'v', h('span', { style: tint(other()) }, up[1 - left].length)), pips(other()));
     // Takes the place of the round number, so the page never jumps.
-    return { count, solo: solo >= 0 && m.phase !== 'end' && h('small', { class: 'solo' }, up[0].length === up[1].length ? `${up[0][0].p.nick} against ${up[1][0].p.nick}` : `${up[solo][0].p.nick} alone against ${up[1 - solo].length}`) };
+    return { count, solo: solo >= 0 && m.phase !== 'end' && h('small', { class: 'solo' }, up[0].length === up[1].length ? `${up[left][0].p.nick} against ${up[1 - left][0].p.nick}` : `${up[solo][0].p.nick} alone against ${up[1 - solo].length}`) };
   };
   /** A banner for a 4K, an ace or a won clutch. Only rebuilt when it changes, so it animates once. */
   let cheered: object | null = null;
@@ -163,15 +171,15 @@ function watch(m: Match) {
     const t = Math.max(0, Math.ceil(m.clock)), key = [m.score, t, m.phase, m.tr, m.f.map((f) => [Math.round(f.hp), f.gun.id, inHand(f).mag, f.reload, f.nades.length, f.money, f.kit, f.quiet, f.blind > m.t, m.charge.by === f]), m.kills.length, m.t < 6, m.round, m.feats.filter((x) => m.t - x.t < 3.2).length].join();
     // Bullets change many times a second, so refresh the panels at most ten times a second.
     if (key === shown || (performance.now() - painted < 100 && !m.over)) return;
-    shown = key; painted = performance.now();
+    shown = key; painted = performance.now(); takeSides(); board.classList.toggle('flip', left === 1);
     const side = (i: 0 | 1) => h('div', { class: 't' }, h('img', { src: crest(i ? C.foe(c, C.myGame(c)!).id : c.me, m.sides[i].tag, m.sides[i].color), alt: '', class: 'crest', style: 'height:50px' }), h('div', {}, flag(C.nation(c, i ? C.foe(c, C.myGame(c)!) : C.mine(c)), 15), ' ', m.sides[i].name, h('small', { style: `color:color-mix(in srgb, ${shade(i)} 60%, white)` }, `${m.tr === i ? 'TR' : 'CT'}, ${m.economy[i].kind.toLowerCase()}, $${money(m.economy[i].value)} of equipment`), h('small', { class: 'soft' }, `Loss bonus $${money(m.economy[i].loss)}`)), h('span', { class: 's', style: `color:color-mix(in srgb, ${shade(i)} 65%, white)` }, m.score[i]));
     const heads = headcount();
-    board.replaceChildren(side(0), planTag, h('div', { class: 'mid' }, h('b', { class: m.phase === 'set' ? 'hot' : '' }, `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`), heads.solo || h('small', {}, m.phase === 'set' ? 'Bomb planted' : `Round ${m.round + (m.phase === 'end' ? 0 : 1)}, first to ${m.goal}`), heads.count), side(1));
-    L.replaceChildren(...m.f.filter((f) => f.team === 0).map(guy)); R.replaceChildren(...m.f.filter((f) => f.team === 1).map(guy));
+    board.replaceChildren(side(left), planTag, h('div', { class: 'mid' }, h('b', { class: m.phase === 'set' ? 'hot' : '' }, `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`), heads.solo || h('small', {}, m.phase === 'set' ? 'Bomb planted' : `Round ${m.round + (m.phase === 'end' ? 0 : 1)}, first to ${m.goal}`), heads.count), side(other()));
+    L.replaceChildren(...m.f.filter((f) => f.team === left).map(guy)); R.replaceChildren(...m.f.filter((f) => f.team !== left).map(guy));
     const now = m.phase === 'end' ? m.round - 1 : m.round, name = (f: Match['f'][number]) => h('b', { style: `color:color-mix(in srgb, ${shade(f.team)} 50%, white)` }, f.p.nick);
     feed.replaceChildren(...m.kills.filter((k) => k.round === now).slice(-5).map((k) => h('div', {}, name(k.by), h('img', { src: gunIcon(k.gun, k.gun in GUNS ? '#ffffff' : undefined), alt: k.gun in GUNS ? GUNS[k.gun as keyof typeof GUNS].name : k.gun }), k.head && h('img', { src: gearIcon('head', '#ffffff'), alt: 'headshot', class: 'hs' }), name(k.who))));
     call.hidden = m.phase !== 'end'; if (m.winner !== null) { const got = (t: number) => Math.max(...m.f.filter((f) => f.team === t).map((f) => f.income)); call.replaceChildren(`${m.sides[m.winner].name}: ${m.message}`, h('small', {}, `Round income up to $${money(got(0))} for ${m.sides[0].tag}, $${money(got(1))} for ${m.sides[1].tag}`)); }
-    buys.hidden = m.t > 6 || m.phase !== 'live'; if (!buys.hidden) buys.replaceChildren(loadout(0), loadout(1)); markPlan();
+    buys.hidden = m.t > 6 || m.phase !== 'live'; if (!buys.hidden) buys.replaceChildren(loadout(left), loadout(other())); markPlan();
     celebrate(now);
     hist.replaceChildren(...m.log.map((x) => h('i', { style: `background:${SIDE_COLOR[x.side]}`, title: `${m.sides[x.winner].name}: ${x.how}` })));
   };
@@ -180,17 +188,16 @@ function watch(m: Match) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (!paused) { acc += dt * speed; while (acc >= 0.1) { acc -= 0.1; m.step(); } }
     paint(dt);
-    if (m.over) { done = true; C.finishDay(c, m); save(); report(m); return; }
+    if (m.over) { done = true; finish(m); return; }
     requestAnimationFrame(loop);
   };
   app.replaceChildren(h('div', { class: 'match' }, board, h('div', { class: 'pitch' }, L, h('div', { class: 'stage' }, canvas, feed, call, cheer, buys), R), hist, tools));
   drawTools(); scrollTo(0, 0); requestAnimationFrame(loop);
 }
-const tally = (l: string[]) => [...new Set(l)].map((x) => { const n = l.filter((y) => y === x).length; return n > 1 ? `${n} x ${x}` : x; }).join(', ');
-function report(m: Match) {
-  const won = m.score[0] > m.score[1], best = m.f.reduce((a, b) => (m.rating(b) > m.rating(a) ? b : a));
-  const box = (i: 0 | 1) => h('section', { class: 'card' }, h('h2', {}, m.sides[i].name), h('table', {}, h('tr', {}, h('th', {}, 'Player'), h('th', { class: 'n' }, 'Kills'), h('th', { class: 'n' }, 'Deaths'), h('th', { class: 'n' }, 'Damage per round'), h('th', { class: 'n' }, 'Rating'), h('th', {}, 'Highlights')), m.f.filter((f) => f.team === i).sort((a, b) => m.rating(b) - m.rating(a)).map((f) => h('tr', {}, h('td', {}, h('span', { class: 'tm' }, face(f.p, m.sides[i].color, 32), flag(f.p.country), f.p.nick)), h('td', { class: 'n' }, f.k), h('td', { class: 'n' }, f.d), h('td', { class: 'n' }, Math.round(f.dmg / m.round)), h('td', { class: 'n' }, m.rating(f).toFixed(2)), h('td', {}, tally(m.highlights(f)))))));
-  app.replaceChildren(h('main', { class: 'wide' }, head(`${won ? 'Won' : 'Lost'} ${m.score[0]}-${m.score[1]} on ${m.arena.name}`, `Best player: ${best.p.nick}, rated ${m.rating(best).toFixed(2)}.`, btn('Continue', () => show('Office'), { class: 'go' })), h('div', { class: 'two' }, box(0), box(1))));
+/** Counts the result, then shows it. What it changed is worked out from how things stood before. */
+function finish(m: Match) {
+  const me = C.mine(c), them = C.foe(c, C.myGame(c)!), was = { money: me.money, day: C.today(c)!, tier: me.div, foeTier: them.div, place: C.table(c, me.div).findIndex((t) => t.id === me.id) + 1 };
+  C.finishDay(c, m); save(); app.replaceChildren(reportPage(ctx, m, them, was) as Node); scrollTo(0, 0);
 }
 
 // Right click does nothing in the game: no browser menu, and no accidental edits on the maps.

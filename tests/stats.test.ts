@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../src/engine/career.ts';
 import { FALLS, changed, empty, tally, type PlanStats } from '../src/engine/stats.ts';
+import { summary } from '../src/engine/summary.ts';
 import { PRESETS } from '../src/engine/types.ts';
 
 const MAP = 'saltmarket', career = () => C.newCareer('Test Five', 'TST', '#1f5fa8', 4), sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
@@ -23,4 +24,13 @@ test('rounds after a change are told apart, and saves keep good records only', (
   const c = career(), m = C.buildMatch(c, MAP); m.skip(true); C.finishDay(c, m); const id = m.log[0].plan[0], s = c.stats[id], n = s.n; changed(s); assert.deepEqual(s.before, [n, s.w]); tally(c.stats, m); assert.equal(s.n - s.before![0], n);
   c.stats.bad = { ...empty(), k: [1] } as any; c.stats.worse = null as any; c.trials.odd = { n: 'x' } as any; const kept = C.parseSave(JSON.stringify(c)); assert.deepEqual(kept.stats[id], s); assert.equal(kept.stats.bad, undefined); assert.equal(kept.stats.worse, undefined); assert.deepEqual(kept.trials, {});
   const old = JSON.parse(JSON.stringify(c)); delete old.stats; delete old.trials; assert.deepEqual(C.parseSave(JSON.stringify(old)).stats, {});
+});
+test('the numbers at the end of a match add up', () => {
+  for (const seed of [4, 9, 21]) {
+    const c = C.newCareer('Test Five', 'TST', '#1f5fa8', seed), m = C.buildMatch(c, MAP); m.skip(true); const s = summary(m), n = m.log.length;
+    for (const t of [0, 1] as const) { assert.equal(sum(s.parts.map((p) => p.score[t])), m.score[t]); assert.equal(s.asTR[t] + s.asCT[t], m.score[t]); assert.ok(s.defuses[t] <= s.plants[1 - t] && s.defuses[t] <= s.asCT[t]); }
+    assert.equal(sum(s.plans.map((p) => p.n)), n); assert.equal(sum(s.plans.map((p) => p.w)), m.score[0]); assert.equal(sum(s.plants), m.log.filter((q) => q.planted).length);
+    assert.ok(sum(s.first) <= n); for (const t of [0, 1]) assert.equal(sum(m.f.filter((f) => f.team === t).map((f) => s.player(f).first)), s.first[t], 'first kills by player and by team agree');
+    assert.ok(m.rating(s.star) >= Math.max(...m.f.map((f) => m.rating(f))) - 0.25);
+  }
 });

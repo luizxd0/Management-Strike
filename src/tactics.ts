@@ -13,6 +13,8 @@ import { History, btn, cellAt, choose, h, head, toast, type Ctx, type Kid } from
 export const SLOT_COLORS = ['#ff5a3c', '#3f9dff', '#4fd07a', '#c77dff', '#ffb02e'];
 type Pick = { kind: 'point' | 'nade'; i: number } | null;
 let map = 'saltmarket', side: 'atk' | 'def' = 'atk', slot = 0, open = '', tool: 'route' | Nade = 'route', pick: Pick = null, testing = false, eco = false, view: 'edit' | 'stats' = 'edit';
+/** Opens the next visit to this screen on the numbers for one map. */
+export function showStats(id: string) { map = id; view = 'stats'; open = ''; pick = null; }
 const past = new Map<string, History>();
 
 export function drawPlan(g: CanvasRenderingContext2D, t: Tactic, on: number, sel: Pick = null, after?: () => void) {
