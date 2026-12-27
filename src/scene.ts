@@ -161,7 +161,7 @@ export class Scene {
       const p = at(f), t = `${f.slot + 1} ${f.p.nick}`, arm = this.labels ? (f.blind > m.t ? 'Blinded' : f.reload ? 'Reloading' : f.gun.name) : f.blind > m.t ? 'Blinded' : '', nw = g.measureText(t).width, tw = nw + (arm ? g.measureText(arm).width + 6 : 0) + 9; let y = p.y - 35;
       // Stack the names of players standing together instead of printing them over each other.
       for (let i = 0; i < 5; i++) { const hit = tags.find((q) => Math.abs(q.x - p.x) < (q.w + tw) / 2 && Math.abs(q.y - y) < f0 + 5); if (!hit) break; y = hit.y - f0 - 5.5; }
-      tags.push({ x: p.x, y, w: tw }); g.fillStyle = 'rgba(14,15,24,.78)'; round(g, p.x - tw / 2, y, tw, f0 + 4, 3); g.fill(); g.textAlign = 'left'; g.fillStyle = tint(col[f.team], 0.6); g.fillText(t, p.x - tw / 2 + 4.5, y + (f0 + 5) / 2); if (arm) { g.fillStyle = f.blind > m.t ? '#ffffff' : f.reload ? '#ffb84d' : '#e8eaf2'; g.fillText(arm, p.x - tw / 2 + nw + 10.5, y + (f0 + 5) / 2); } g.textAlign = 'center';
+      tags.push({ x: p.x, y, w: tw }); g.fillStyle = 'rgba(14,15,24,.78)'; round(g, p.x - tw / 2, y, tw, f0 + 4, 3); g.fill(); if (f.team === 0) { g.strokeStyle = '#f0b83f'; g.lineWidth = 1.6; g.stroke(); } g.textAlign = 'left'; g.fillStyle = tint(col[f.team], 0.6); g.fillText(t, p.x - tw / 2 + 4.5, y + (f0 + 5) / 2); if (arm) { g.fillStyle = f.blind > m.t ? '#ffffff' : f.reload ? '#ffb84d' : '#e8eaf2'; g.fillText(arm, p.x - tw / 2 + nw + 10.5, y + (f0 + 5) / 2); } g.textAlign = 'center';
     }
     // Health under each player: number, bar and hit points, with ammo as a thin line. Bunched players' bars stack downwards, clear of the name tags.
     const bars: { x: number; y: number; w: number; h: number }[] = tags.map((q) => ({ ...q, h: f0 + 4 })), bh = f0 + 3;

@@ -69,3 +69,7 @@ test('best five fields the strongest, and those already playing keep their numbe
   assert.ok(bestFive(c)); assert.deepEqual(me.ids, [before[0], before[1], id, before[3], before[4], weak]); assert.equal(bestFive(c), false);
   c.players[id].energy = 20; assert.ok(ready(c.players[id]) < overall(c.players[id]));
 });
+test('a save from before a map was added can play it', () => {
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 4), old = JSON.parse(JSON.stringify(c)); delete old.plan.sandgate; for (const t of old.teams) delete t.maps.sandgate;
+  const kept = parseSave(JSON.stringify(old)); assert.ok(kept.teams.every((t) => t.maps.sandgate >= 20)); const m = buildMatch(kept, 'sandgate'); m.skip(true); assert.ok(m.over); finishDay(kept, m);
+});
