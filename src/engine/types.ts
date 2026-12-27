@@ -4,8 +4,8 @@ export const STATS = ['aim', 'reflex', 'strategy', 'teamplay', 'nerve', 'utility
 export type Stat = (typeof STATS)[number];
 export const STAT_INFO: Record<Stat, [name: string, what: string]> = {
   aim: ['Aim', 'Chance to hit, and to hit the head'], reflex: ['Reflexes', 'How quickly they fire on contact'],
-  strategy: ['Strategy', 'Reads the round and rotates sooner'], teamplay: ['Team play', 'Trades kills and acts on callouts'],
-  nerve: ['Nerve', 'Holds up when outnumbered'], utility: ['Utility', 'Quality of smokes and flashes'],
+  strategy: ['Strategy', 'Reads the round, rotates sooner, and reloads out of sight'], teamplay: ['Team play', 'Trades kills and acts on callouts'],
+  nerve: ['Nerve', 'Stays calm under fire and when outnumbered'], utility: ['Utility', 'Quality of smokes and flashes'],
 };
 export const ROLES = ['Entry', 'Marksman', 'Support', 'Lurker', 'Captain'] as const;
 export type Role = (typeof ROLES)[number];

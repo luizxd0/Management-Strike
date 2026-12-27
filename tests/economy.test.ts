@@ -93,3 +93,16 @@ test('a flash blinds those who see it, less when turned away, and not through wa
   const facing = flash(-Math.PI / 2), away = flash(Math.PI / 2);
   assert.ok(facing > 3 && away > 0 && away < facing / 3, `${facing} ${away}`); assert.ok(flash(0, true) <= 0);
 });
+test('fire starts at 1 and climbs to 8 a hit, five times a second, through armour, and not through walls', () => {
+  const m = match() as any, [f, by] = [team(m, 1)[0], team(m, 0)[0]]; for (const x of m.f) if (x !== f && x !== by) x.hp = 0;
+  m.land({ kind: 'molotov', to: { x: f.x, y: f.y }, by, skill: 50 }); m.act = () => {}; m.rules = () => {}; f.armor = 100; const at = { x: f.x, y: f.y }, lost: number[] = [];
+  while (f.hp > 0) { const hp = f.hp; m.step(); Object.assign(f, at); if (f.hp < hp) lost.push(hp - f.hp); }
+  assert.deepEqual(lost.slice(0, 9), [1, 3, 5, 7, 8, 8, 8, 8, 8]); assert.ok(m.t > 0); assert.equal(f.armor, 100);
+  assert.ok(m.fires[0].until - m.fires[0].t === (by.team === m.tr ? 7 : 5.5));
+});
+test('an HE grenade does 98 at its centre, or 57 through armour', () => {
+  for (const [armor, want] of [[0, 98], [100, 57]]) { const m = match() as any, f = team(m, 1)[0]; f.armor = armor; m.land({ kind: 'he', to: { x: f.x, y: f.y }, by: team(m, 0)[0], skill: 50 }); assert.equal(Math.round(100 - f.hp), want); }
+});
+test('players run out of fire, even in the middle of a fight', () => {
+  const m = match() as any, f = team(m, 1)[0]; m.step(); m.land({ kind: 'molotov', to: { x: f.x, y: f.y }, by: team(m, 0)[0], skill: 50 }); let n = 0; while (m.burning(f) && f.hp > 0 && n++ < 40) m.step(); assert.ok(f.hp > 50 && f.hp < 100, String(f.hp)); assert.ok(n < 25);
+});

@@ -111,7 +111,7 @@ export class Scene {
       if (c.state === 'set') { g.globalCompositeOperation = 'lighter'; puff(g, '#ff3b1f', x, y, 46 + beat * 22, 0.25 + beat * 0.55); g.globalCompositeOperation = 'source-over'; } g.globalAlpha = 1;
       g.fillStyle = 'rgba(0,0,0,.4)'; round(g, x - 8, y - 3, 19, 13, 2); g.fill(); g.fillStyle = '#3b3f35'; round(g, x - 10, y - 7, 20, 13, 2.5); g.fill(); g.fillStyle = '#c9a24a'; for (const i of [-7, -2, 3]) g.fillRect(x + i, y - 6, 3.4, 11); g.fillStyle = beat > 0.5 ? '#ff4a2a' : '#4e1a14'; g.fillRect(x - 4, y - 4, 8, 5);
     }
-    for (const f of m.fires) for (let i = 0; i < 2 * live; i++) { const a = rnd(0, 6.283), r = Math.sqrt(Math.random()) * FIRE_R * PX * 0.9; if (isOpen(m.arena, f.x + (Math.cos(a) * r) / PX, f.y + (Math.sin(a) * r) / PX)) this.bit({ x: f.x * PX + Math.cos(a) * r, y: f.y * PX + Math.sin(a) * r, vx: rnd(-8, 8), vy: rnd(-62, -22), color: ['#ffd25a', '#ff8a2a', '#e8401c'][Math.floor(rnd(0, 3))], glow: true, life: rnd(0.25, 0.6), size: rnd(9, 20), grow: -14 }); }
+    for (const f of m.fires) for (let i = 0; i < 3 * live; i++) { const a = rnd(0, 6.283), r = Math.sqrt(Math.random()) * f.r * PX * 0.95; if (isOpen(m.arena, f.x + (Math.cos(a) * r) / PX, f.y + (Math.sin(a) * r) / PX)) this.bit({ x: f.x * PX + Math.cos(a) * r, y: f.y * PX + Math.sin(a) * r, vx: rnd(-8, 8), vy: rnd(-62, -22), color: ['#ffd25a', '#ff8a2a', '#e8401c'][Math.floor(rnd(0, 3))], glow: true, life: rnd(0.25, 0.6), size: rnd(9, 20), grow: -14 }); }
 
     for (const f of m.f) if (f.hp > 0) {
       const p = at(f), step = (this.walk.get(f) ?? 0) + (f.moving ? dt * 13 * live : 0), kick = (this.kick.get(f) ?? 0) * Math.exp(-dt * 16); this.walk.set(f, step); this.kick.set(f, kick);
@@ -122,7 +122,7 @@ export class Scene {
     }
     g.globalCompositeOperation = 'lighter';
     for (const q of m.shots) { const age = m.t - q.t; if (age > 0.16 || age < 0) continue; const t = g.createLinearGradient(q.a.x * PX, q.a.y * PX, q.b.x * PX, q.b.y * PX); t.addColorStop(0, 'rgba(255,220,140,0)'); t.addColorStop(1, `rgba(255,240,200,${1 - age / 0.16})`); g.strokeStyle = t; g.lineWidth = 2.2; g.beginPath(); g.moveTo(q.a.x * PX, q.a.y * PX); g.lineTo(q.b.x * PX, q.b.y * PX); g.stroke(); }
-    for (const f of m.fires) puff(g, '#ff7a1f', f.x * PX, f.y * PX, 84, 0.3 + Math.sin(this.time * 21) * 0.07);
+    for (const f of m.fires) puff(g, '#ff7a1f', f.x * PX, f.y * PX, f.r * PX * 1.7, 0.3 + Math.sin(this.time * 21) * 0.07);
     g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
     for (const n of m.air) {
       const t = Math.min(1, (m.t - n.t0) / (n.t1 - n.t0)), x = (n.from.x + (n.to.x - n.from.x) * t) * PX, y = (n.from.y + (n.to.y - n.from.y) * t) * PX, z = Math.sin(t * 3.14) * 38, i = this.pic(gunIcon(n.kind));

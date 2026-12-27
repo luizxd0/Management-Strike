@@ -1,14 +1,14 @@
 // The match itself: a 10 Hz simulation of ten players. The viewer only draws this,
 // so a watched match and an instant result are the same thing.
-import { ARENA, clear, dist, heading, inSite, isOpen, siteCentre, slide, snap, walkDist, type Arena, type Pt, type Site } from './maps.ts';
-import { BACKSTAB, DEFUSE, FUSE, GUNS, HEAR, HELMET, KEVLAR, KIT, NADE_INFO, NADES_MAX, PAY, PLANT, WALK, nadeCost, type Gun, type GunId } from './gear.ts';
+import { ARENA, MW, clear, dist, heading, inSite, isOpen, siteCentre, slide, snap, walkDist, type Arena, type Pt, type Site } from './maps.ts';
+import { BACKSTAB, BLAST, DEFUSE, FIRE, FUSE, GUNS, HEAR, HELMET, KEVLAR, KIT, NADE_INFO, NADES_MAX, PAY, PLANT, WALK, nadeCost, type Gun, type GunId } from './gear.ts';
 import type { Nade, Player, Rng, Tactic } from './types.ts';
 
 export const DT = 0.1;
 export { DEFUSE, GUNS, HEAR, NADE_INFO, PLANT, type Gun, type GunId } from './gear.ts';
 const ROUND = 80, SPEED = 4.9, GO = { fast: 0, normal: 24, slow: 42 };
 const STOCK = { atk: { pistol: GUNS.glock, better: GUNS.tec9, smg: GUNS.mac10, light: GUNS.galil }, def: { pistol: GUNS.usp, better: GUNS.fiveseven, smg: GUNS.mp9, light: GUNS.famas } };
-export const REACH = 21, SMOKE_R = 2.6, FIRE_R = 2.3, FLASH_R = 13;
+export const REACH = 21, SMOKE_R = 2.6, FIRE_R = FIRE.atk.r, FLASH_R = 13;
 const BAG: Record<Player['role'], Nade[]> = { Entry: ['flash', 'he', 'flash', 'molotov'], Marksman: ['flash', 'smoke'], Support: ['smoke', 'flash', 'flash', 'he'], Lurker: ['smoke', 'flash', 'he'], Captain: ['smoke', 'molotov', 'flash', 'he'] };
 
 /** How a team spends: `auto` follows the usual economy rules, `save` buys nothing, `force` spends everything. */
@@ -23,6 +23,7 @@ export interface Fighter {
   target: Fighter | null; react: number; cool: number; blind: number; leg: number; post: Pt | null; rotateAt: number; rotateTo: Site | null;
   k: number; d: number; dmg: number; shift: Pt;
   /** Walking, so silent. */ quiet: boolean; facing: number; stalk: Fighter | null; sized: Fighter | null;
+  /** The way to a spot out of the enemy's sight, while reloading. */ cover: Pt[] | null; /** The enemy they last made that choice about. */ spooked: Fighter | null; /** Hits taken in a row from standing in fire. */ burn: number;
 }
 export interface Noise { x: number; y: number; t: number; by: Fighter; heard: boolean }
 export interface Shot { a: Pt; b: Pt; t: number; hit: boolean; by: Fighter; gun: GunId }
@@ -44,7 +45,7 @@ export class Match {
   tr: 0 | 1 = 0;
   t = 0; clock = 0; phase: 'live' | 'set' | 'end' = 'live'; endT = 0; winner: 0 | 1 | null = null; message = '';
   charge: Charge = { state: 'held', x: 0, y: 0, by: null, t: 0, work: 0 };
-  shots: Shot[] = []; kills: Kill[] = []; smokes: (Pt & { until: number; t: number })[] = []; fires: (Pt & { until: number; t: number; by: Fighter })[] = []; air: Flying[] = []; blasts: Blast[] = []; lastThrow: [number, number] = [-9, -9];
+  shots: Shot[] = []; kills: Kill[] = []; smokes: (Pt & { until: number; t: number })[] = []; fires: (Pt & { until: number; t: number; by: Fighter; r: number })[] = []; air: Flying[] = []; blasts: Blast[] = []; lastThrow: [number, number] = [-9, -9];
   seen: [Map<Fighter, Pt & { t: number }>, Map<Fighter, Pt & { t: number }>] = [new Map(), new Map()];
   /** What each team has heard but not seen: the place is only roughly right. */
   heard: [Map<Fighter, Pt & { t: number }>, Map<Fighter, Pt & { t: number }>] = [new Map(), new Map()];
@@ -56,7 +57,7 @@ export class Match {
     this.arena = ARENA.get(map)!; this.sides = sides; this.rng = rng; this.first = first ?? (rng() < 0.5 ? 0 : 1);
     sides.forEach((s, team) => s.players.forEach((p, slot) => this.f.push({
       p, team: team as 0 | 1, slot, x: 0, y: 0, px: 0, py: 0, ang: 0, hp: 0, armor: 0, helmet: false, kit: false, main: null, side: full(GUNS.glock), gun: GUNS.glock, reload: 0, spray: 0, nades: [], thrown: new Set(), busy: 0, wait: 0, money: PAY.start, income: 0, bought: [], moving: false,
-      target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, rotateAt: 0, rotateTo: null, k: 0, d: 0, dmg: 0, shift: { x: 0, y: 0 }, quiet: false, facing: 0, stalk: null, sized: null })));
+      target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, rotateAt: 0, rotateTo: null, k: 0, d: 0, dmg: 0, shift: { x: 0, y: 0 }, quiet: false, facing: 0, stalk: null, sized: null, cover: null, spooked: null, burn: 0 })));
     this.startRound();
   }
   get round() { return this.log.length; }
@@ -80,7 +81,7 @@ export class Match {
       if (f.main) f.main = full(f.main.gun);
       f.side = full(f.side.gun); f.bought = []; f.income = 0; f.reload = 0; f.spray = 0;
       const s = f.team === atk ? a.atk : a.def, q = snap(a, { x: s.x + [0, 1.6, -1.6, 0.8, -0.8][f.slot], y: s.y + [0, -1.4, 1.2, 2.2, -2.2][f.slot] });
-      Object.assign(f, { ...q, px: q.x, py: q.y, hp: 100, thrown: new Set<number>(), busy: 0, wait: 0, target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, rotateAt: 0, rotateTo: null, moving: false, quiet: false, stalk: null, sized: null, shift: { x: (this.rng() - 0.5) * 4, y: (this.rng() - 0.5) * 4 }, ang: Math.atan2(20 - q.y, 32 - q.x) });
+      Object.assign(f, { ...q, px: q.x, py: q.y, hp: 100, thrown: new Set<number>(), busy: 0, wait: 0, target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, rotateAt: 0, rotateTo: null, moving: false, quiet: false, stalk: null, sized: null, cover: null, spooked: null, burn: 0, shift: { x: (this.rng() - 0.5) * 4, y: (this.rng() - 0.5) * 4 }, ang: Math.atan2(20 - q.y, 32 - q.x) });
     }
     this.buy(0); this.buy(1);
     this.t = 0; this.clock = ROUND; this.phase = 'live'; this.winner = null; this.message = ''; this.go = false;
@@ -173,7 +174,7 @@ export class Match {
     this.smokes = this.smokes.filter((s) => s.until > this.t); this.fires = this.fires.filter((s) => s.until > this.t);
     for (const n of this.air.filter((x) => x.t1 <= this.t)) this.land(n);
     this.air = this.air.filter((x) => x.t1 > this.t);
-    for (const f of up) { const fire = this.burning(f); if (fire) this.hurt(f, 2.4, fire.by, 'molotov', false); }
+    if (this.tick % FIRE.every === 0) for (const f of up) { const fire = this.burning(f); f.burn = fire ? f.burn + 1 : 0; if (fire) this.hurt(f, Math.min(FIRE.most, f.burn * 2 - 1), fire.by, 'molotov', false); }
     for (const f of up) this.look(f, up);
     // Random order each tick, so neither team gets the first shot by default.
     for (const f of up.map((x) => [this.rng(), x] as const).sort((a, b) => a[0] - b[0]).map((x) => x[1])) if (f.hp > 0) this.act(f);
@@ -208,12 +209,42 @@ export class Match {
   private sneaks(f: Fighter): boolean {
     const c = this.charge, near = this.ear(f, 5) ?? this.lastCall(f), close = !!near && dist(near, f) < 14;
     if (f.stalk) return true;
-    if (this.phase === 'set') { if (f.team === this.attackers) return false; const need = f.kit ? DEFUSE.kit : DEFUSE.bare, d = dist(f, c); return d < 14 && c.t - this.t > need + d / (SPEED * WALK) + 6; }
+    if (this.phase === 'set') { if (f.team === this.attackers || this.won(f)) return false; const need = f.kit ? DEFUSE.kit : DEFUSE.bare, d = dist(f, c); return d < 14 && c.t - this.t > need + d / (SPEED * WALK) + 6; }
     if (this.phase !== 'live') return false;
     if (f.team !== this.attackers) return this.t > 12 && !f.rotateTo && !f.rotateAt;
     const tac = this.sides[f.team].atk;
     if (tac.tempo === 'fast' || this.go || this.t > 46) return false;
     return close || (tac.tempo === 'slow' && f.leg > 0) || dist(f, siteCentre(this.arena, tac.site)) < 17;
+  }
+
+  /** Every attacker is dead and only the bomb is left. Players who read the game well notice sooner. */
+  private won(f: Fighter): boolean {
+    return this.phase === 'set' && f.team !== this.attackers && !this.alive(this.attackers).length && this.t - (this.kills.at(-1)?.t ?? 0) > 0.3 + (100 - this.stat(f, 'strategy')) * 0.015;
+  }
+  /** Whether a player makes the sensible choice under pressure. About half the time in Tier 4, nearly always in Tier S. */
+  private smart(f: Fighter): boolean { return this.rng() < (this.stat(f, 'strategy') * 0.6 + this.stat(f, 'nerve') * 0.4 - 5) / 75; }
+  /** The shortest way out of sight of every enemy this player knows about, or null if there is none close by. */
+  private hideout(f: Fighter, reach = 7): Pt[] | null {
+    const a = this.arena, foes: Pt[] = f.target ? [f.target] : [], ear = this.ear(f, 3); if (ear) foes.push(ear);
+    for (const [e, s] of this.seen[f.team]) if (e !== f.target && e.hp > 0 && this.t - s.t < 5) foes.push(s);
+    if (!foes.length) return null;
+    const from = Math.floor(f.y) * MW + Math.floor(f.x), back = new Map<number, number>([[from, -1]]), queue = [from];
+    for (let i = 0; i < queue.length; i++) {
+      const k = queue[i], q = { x: (k % MW) + 0.5, y: Math.floor(k / MW) + 0.5 };
+      if (Math.abs(q.x - f.x) + Math.abs(q.y - f.y) > reach) continue;
+      if (i && foes.every((e) => !clear(a, e, q)) && !this.fires.some((x) => dist(x, q) < x.r + 0.5)) { const way: Pt[] = []; for (let n = k; n !== from; n = back.get(n)!) way.unshift({ x: (n % MW) + 0.5, y: Math.floor(n / MW) + 0.5 }); return way; }
+      for (const n of [k + 1, k - 1, k + MW, k - MW]) if (!back.has(n) && isOpen(a, (n % MW) + 0.5, Math.floor(n / MW) + 0.5)) { back.set(n, k); queue.push(n); }
+    }
+    return null;
+  }
+  /** Runs for cover, then waits there facing the danger until the gun is ready. */
+  private duck(f: Fighter) {
+    const a = this.arena, way = f.cover!;
+    while (way.length > 1 && clear(a, f, way[1])) way.shift(); // cut corners where the way is open
+    const to = way[0], l = dist(f, to), danger = f.target ?? this.lastCall(f) ?? this.ear(f, 5);
+    if (l > 0.15) { const move = Math.min(l, SPEED * f.gun.pace * DT); Object.assign(f, slide(a, f, f.x + ((to.x - f.x) / l) * move, f.y + ((to.y - f.y) / l) * move)); f.moving = true; f.quiet = false; f.ang = Math.atan2(to.y - f.y, to.x - f.x) || f.ang; }
+    else if (way.length > 1) way.shift();
+    else if (danger) f.ang = Math.atan2(danger.y - f.y, danger.x - f.x);
   }
 
   private look(f: Fighter, up: Fighter[]) {
@@ -225,7 +256,7 @@ export class Match {
     }
     if (best && best !== f.target) {
       const told = this.seen[f.team].get(best), called = told && this.t - told.t < 2.5;
-      f.react = 0.63 - this.stat(f, 'reflex') * 0.0036 - (called ? this.stat(f, 'teamplay') * 0.0032 : 0) - this.stat(f, 'strategy') * (f.moving ? 0.0008 : 0.0022) - (f.team !== this.attackers && this.phase === 'live' && !f.moving ? (dist(f, best) < 9 ? 0.3 : 0.21) : 0) + this.rng() * 0.42;
+      f.react = 0.63 - this.stat(f, 'reflex') * 0.0036 - (called ? this.stat(f, 'teamplay') * 0.0042 : 0) - this.stat(f, 'strategy') * (f.moving ? 0.0008 : 0.0022) - (f.team !== this.attackers && this.phase === 'live' && !f.moving ? (dist(f, best) < 9 ? 0.3 : 0.21) : 0) + this.rng() * 0.42;
       const ear = this.heard[f.team].get(best);
       if (ear && this.t - ear.t < 1.2 && dist(f, best) < HEAR.open) f.react -= 0.12; // heard them coming
     }
@@ -241,10 +272,26 @@ export class Match {
     const c = this.charge, working = c.by === f && c.work > 0, left = (f.kit ? DEFUSE.kit : DEFUSE.bare) - c.work, hand = inHand(f);
     // Too late to stop and fight: finish the defuse and hope.
     const mustDefuse = this.phase === 'set' && f.team !== this.attackers && working && (left < 0.8 || c.t - this.t < left + 2);
+    // Standing in fire: get out, firing on the move if there is someone to shoot. Quick players notice sooner.
+    const fire = this.burning(f), survives = working && left * FIRE.most * 5 < f.hp;
+    if (fire && f.burn > 1 + (100 - this.stat(f, 'reflex')) / 30 && !mustDefuse && !survives) {
+      if (working) c.work = 0;
+      f.cover = null; this.escape(f, fire);
+      if (f.target && hand.mag && !f.reload && f.gun !== GUNS.knife) { f.ang = Math.atan2(f.target.y - f.y, f.target.x - f.x); f.react -= DT; if (f.react <= 0) while (f.cool <= 1e-6 && hand.mag > 0 && f.target.hp > 0) this.fire(f, f.target, hand); }
+      return;
+    }
     if (f.reload) {
-      if (this.t >= f.reload) { hand.mag = hand.gun.mag; hand.spare--; f.reload = 0; f.spray = 0; f.cool = 0; }
-      else if (f.target && hand.mag > 0) f.reload = 0;
-      else { this.travel(f, 0.85, true); return; }
+      if (this.t >= f.reload) { hand.mag = hand.gun.mag; hand.spare--; f.reload = 0; f.spray = 0; f.cool = 0; f.cover = null; }
+      else if (f.target && hand.mag > 0) { f.reload = 0; f.cover = null; }
+      else {
+        if (f.target && f.spooked !== f.target) {
+          // Caught reloading: get out of sight, or draw the pistol when the enemy is on top of them.
+          f.spooked = f.target;
+          if (this.smart(f)) { f.cover = this.hideout(f); if (f.main === hand && f.side.mag && (!f.cover || dist(f, f.target) < 6)) { f.cover = null; return this.swap(f, f.side); } }
+        }
+        if (f.cover) this.duck(f); else this.travel(f, 0.85, true);
+        return;
+      }
     }
     if (f.gun === GUNS.knife && !f.stalk && this.t > (f.target ? 0 : 3.5) && (f.main?.mag || f.main?.spare || f.side.mag || f.side.spare)) { const to = f.main ?? f.side; this.swap(f, to.mag || to.spare ? to : f.side); f.busy = this.t + 0.3; return; }
     if (f.target && !mustDefuse && this.knife(f, f.target)) return;
@@ -254,6 +301,11 @@ export class Match {
       f.react -= DT;
       if (!hand.mag) {
         const other = f.main && hand === f.main ? f.side : f.main;
+        if (hand.spare && f.spooked !== f.target) {
+          // Out of bullets in a fight. The pistol is quicker up close; from further off, or against several, cover is better.
+          f.spooked = f.target;
+          if ((!other?.mag || dist(f, f.target) > 11 || f.facing > 1) && this.smart(f)) { const way = this.hideout(f); if (way && (way.length < 5 || !other?.mag)) { f.cover = way; f.reload = this.t + hand.gun.reload; return this.duck(f); } }
+        }
         if (other?.mag && (other === f.main || dist(f, f.target) < 18)) this.swap(f, other); else if (hand.spare) f.reload = this.t + hand.gun.reload; else if (other?.spare) this.swap(f, other);
         else f.gun = GUNS.knife; // nothing left but the knife
         return;
@@ -268,7 +320,12 @@ export class Match {
       if (f.main && hand !== f.main && (f.main.mag || f.main.spare)) return this.swap(f, f.main);
       const call = this.lastCall(f);
       // Reloading throws away what is left in the magazine, so only do it when it is nearly empty and quiet.
-      if (hand.spare && (!hand.mag || (hand.mag <= hand.gun.mag * 0.35 && !(call && this.t - call.t < 2.5)))) f.reload = this.t + hand.gun.reload;
+      if (hand.spare && (!hand.mag || (hand.mag <= hand.gun.mag * 0.35 && !(call && this.t - call.t < 2.5)))) {
+        f.reload = this.t + hand.gun.reload; f.spooked = null;
+        // Someone may still be looking this way, so good players step behind something first.
+        const near = call ?? this.ear(f, 3); f.cover = near && dist(near, f) < 24 && clear(this.arena, f, near) && this.smart(f) ? this.hideout(f) : null;
+        if (f.cover) return this.duck(f);
+      }
       if (f.nades.length && f.blind <= this.t && !f.reload && this.lob(f)) return;
     }
     this.travel(f, 1, true);
@@ -294,7 +351,7 @@ export class Match {
     Object.assign(f, slide(this.arena, f, f.x + ((h.x - f.x) / l) * move, f.y + ((h.y - f.y) / l) * move)); f.moving = true; f.quiet = !e.moving && !dry;
     return true;
   }
-  private swap(f: Fighter, to: Held) { f.gun = to.gun; f.busy = this.t + 0.4; f.reload = 0; f.spray = 0; }
+  private swap(f: Fighter, to: Held) { f.cover = null; f.gun = to.gun; f.busy = this.t + 0.4; f.reload = 0; f.spray = 0; }
 
   /** Picks up a better gun, a grenade with room for it, or a defuse kit, lying close by. */
   private grab(f: Fighter, reach: number) {
@@ -373,10 +430,10 @@ export class Match {
     if (d > 0.35) {
       const h = heading(a, f, goal.at), l = dist(f, h) || 1, move = Math.min(l, SPEED * speed * DT);
       const nx = f.x + ((h.x - f.x) / l) * move, ny = f.y + ((h.y - f.y) / l) * move, here = this.burning(f);
-      const ahead = !here && this.fires.some((s) => Math.hypot(nx - s.x, ny - s.y) < FIRE_R + 0.3);
+      const ahead = !here && this.fires.some((s) => Math.hypot(nx - s.x, ny - s.y) < s.r + 0.3);
       // Nobody walks into fire unless the round depends on it, and anyone caught in it gets out.
       if (ahead && !(this.phase === 'set' && f.team !== this.attackers && this.charge.t - this.t < 14)) { if (turn) f.ang = Math.atan2(h.y - f.y, h.x - f.x); return; }
-      if (here && dist(f, goal.at) < FIRE_R + 1.5) return this.escape(f, here);
+      if (here && dist(f, goal.at) < here.r + 1.5) return this.escape(f, here);
       Object.assign(f, slide(a, f, nx, ny)); f.moving = true;
       if (turn) f.ang = Math.atan2(h.y - f.y, h.x - f.x) || f.ang;
     } else if (this.burning(f)) this.escape(f, this.burning(f)!);
@@ -392,9 +449,17 @@ export class Match {
   private loot(f: Fighter): { at: Pt; watch?: Pt } | null {
     const c = this.charge, kit = this.phase === 'set' && f.team !== this.attackers && !f.kit && c.by !== f && c.t - this.t > 12;
     if (!this.drops.length || (c.by === f && c.work > 0)) return null;
+    if (this.won(f)) {
+      // One defuses, taking a kit first if that is quicker. The others collect what is lying around, unless it is about to blow up.
+      const lead = this.defuser(f.team), pick = (l: Drop[], reach: number) => l.map((d) => ({ at: snap(this.arena, d), d: walkDist(this.arena, f, snap(this.arena, d)) })).filter((q) => q.d < reach).sort((p, q) => p.d - q.d)[0];
+      if (lead.f === f) return lead.via ? { at: lead.via } : null;
+      if (lead.time > c.t - this.t) return null;
+      const best = pick(this.drops.filter((d) => (d.held && d.held.gun.kind !== 'pistol' && this.wants(f, d.held)) || (d.nade && this.room(f, d.nade))), 30);
+      return best ? { at: best.at } : null;
+    }
     // Trading up for a better gun can wait until nobody is around.
     const call = this.lastCall(f), calm = this.phase === 'live' && !(call && this.t - call.t < 3);
-    const near = this.drops.filter((d) => ((d.held && (!f.main || calm) && d.held.gun.kind !== 'pistol' && this.wants(f, d.held)) || (kit && d.kit) || (calm && d.nade && this.room(f, d.nade) && dist(d, f) < 4)) && dist(d, f) < 6 && !this.fires.some((x) => dist(x, d) < FIRE_R + 1)).sort((a, b) => dist(a, f) - dist(b, f))[0];
+    const near = this.drops.filter((d) => ((d.held && (!f.main || calm) && d.held.gun.kind !== 'pistol' && this.wants(f, d.held)) || (kit && d.kit) || (calm && d.nade && this.room(f, d.nade) && dist(d, f) < 4)) && dist(d, f) < 6 && !this.fires.some((x) => dist(x, d) < x.r + 1)).sort((a, b) => dist(a, f) - dist(b, f))[0];
     return near && walkDist(this.arena, f, snap(this.arena, near)) < 9 ? { at: snap(this.arena, near), watch: this.lastCall(f) } : null;
   }
 
@@ -441,7 +506,8 @@ export class Match {
     return { at: snap(a, { x: mid.x + spread[0], y: mid.y + spread[1] }), watch: a.holds[site][f.slot % a.holds[site].length] };
   }
 
-  burning(f: Pt) { return this.fires.find((s) => dist(s, f) < FIRE_R); }
+  /** The fire someone is standing in. It does not reach through walls. */
+  burning(f: Pt) { return this.fires.find((s) => dist(s, f) < s.r && (dist(s, f) < 1 || clear(this.arena, s, f))); }
   private escape(f: Fighter, fire: Pt) {
     const out = Math.atan2(f.y - fire.y, f.x - fire.x);
     for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 2, -2, 3.1]) {
@@ -491,11 +557,11 @@ export class Match {
       this.smokes.push({ ...to, t: this.t, until: this.t + 7 + skill * 0.08 });
       this.fires = this.fires.filter((s) => dist(s, to) > SMOKE_R + 1); // smoke puts fire out
     } else if (kind === 'molotov') {
-      if (!this.smokes.some((s) => dist(s, to) < SMOKE_R)) this.fires.push({ ...to, t: this.t, until: this.t + 4 + skill * 0.03, by });
+      if (!this.smokes.some((s) => dist(s, to) < SMOKE_R)) { const { r, lasts } = FIRE[by.team === this.tr ? 'atk' : 'def']; this.fires.push({ ...to, t: this.t, until: this.t + lasts, by, r }); }
     } else for (const e of this.f) {
       const d = dist(e, to), ally = e.team === by.team;
       if (e.hp <= 0 || (d > 1.5 && !clear(this.arena, e, to))) continue;
-      if (kind === 'he') { if (d < 4 && !ally) { const raw = (1 - d / 5) * (34 + skill * 0.3); if (e.armor) e.armor = Math.max(0, e.armor - raw * 0.2); this.hurt(e, raw * (e.armor ? 0.7 : 1), by, 'he', false); } continue; }
+      if (kind === 'he') { if (d < BLAST.r && !ally) { const raw = BLAST.dmg * Math.exp(-4.5 * (d / BLAST.r) ** 2), dmg = e.armor ? raw * BLAST.armour : raw; if (e.armor) e.armor = Math.max(0, e.armor - (raw - dmg) * 0.5); this.hurt(e, dmg, by, 'he', false); } continue; }
       // A flash blinds anyone who can see it: longest up close and looking at it, briefly from behind.
       if (d > FLASH_R || e === by || (ally ? this.rng() < 0.8 + skill * 0.0015 : this.rng() > skill * 0.0102 - 0.02)) continue;
       const turned = this.away(e, to), secs = Math.max(1, skill * 0.075 - 0.6) * (1 - d / 20) * (turned < 1.2 ? 1 : turned < 2 ? 0.55 : 0.2);
@@ -503,15 +569,28 @@ export class Match {
     }
   }
 
+  /** Who can finish the defuse first, how long it takes them, and the kit to fetch on the way if that saves time. */
+  private defuser(team: 0 | 1): { f: Fighter; time: number; via: Pt | null } {
+    const a = this.arena, c = this.charge, spot = snap(a, c), kits = this.drops.filter((d) => d.kit).map((d) => snap(a, d));
+    const plan = (f: Fighter) => {
+      let time = walkDist(a, f, spot) / SPEED + (f.kit ? DEFUSE.kit : DEFUSE.bare) - (c.by === f ? c.work : 0), via: Pt | null = null;
+      if (!f.kit && !(c.by === f && c.work > 0) && this.stat(f, 'strategy') > 35) for (const k of kits) { const t = (walkDist(a, f, k) + walkDist(a, k, spot)) / SPEED + DEFUSE.kit + 0.3; if (t < time) { time = t; via = k; } }
+      return { f, time, via };
+    };
+    if (c.by && c.work > 0 && c.by.team === team) return plan(c.by);
+    return this.alive(team).map(plan).reduce((m, x) => (x.time < m.time ? x : m));
+  }
+
   private defend(f: Fighter): { at: Pt; watch?: Pt } | null {
     const a = this.arena, c = this.charge, me = this.sides[f.team];
     if (c.state === 'set') {
-      const mates = this.alive(f.team), spot = snap(a, c), left = c.t - this.t, takes = (x: Fighter) => walkDist(a, x, spot) / SPEED + (x.kit ? DEFUSE.kit : DEFUSE.bare);
+      const mates = this.alive(f.team), spot = snap(a, c), left = c.t - this.t;
       // Whoever can finish first goes for it, which is usually someone with a kit.
-      const lead = c.by && c.work > 0 && c.by.team === f.team ? c.by : mates.reduce((m, x) => (takes(x) < takes(m) ? x : m)), foes = this.alive(this.attackers).length;
-      const tooLate = !c.work && takes(lead) > left + 0.5, hopeless = foes >= mates.length * 3 && !!f.main && f.main.gun.cost >= 2700 && !c.work;
+      const { f: lead, time, via } = this.defuser(f.team), foes = this.alive(this.attackers).length;
+      const tooLate = !c.work && time > left + 0.5, hopeless = foes >= mates.length * 3 && !!f.main && f.main.gun.cost >= 2700 && !c.work;
       // Save the guns for next round when there is no time, or no real chance.
       if (tooLate || hopeless) return { at: walkDist(a, snap(a, a.def), spot) > 14 ? snap(a, a.def) : snap(a, a.atk), watch: c };
+      if (lead === f && via && this.won(f)) return { at: via };
       if (lead === f && dist(f, c) < 1.1) {
         if (c.by !== f) { c.by = f; c.work = 0; }
         c.work += DT;
@@ -519,7 +598,9 @@ export class Match {
       }
       // Gather nearby before going in together, if there is time and a reason to.
       const soon = left < (lead.kit ? 11 : 17) + 4 + (100 - me.know) * 0.02;
-      const wait = !soon && dist(f, c) < 15 && mates.length > 1 && mates.some((x) => walkDist(a, x, snap(a, c)) > 19);
+      // No waiting when the enemy is already dead, or clearly outnumbered by those who are here.
+      const here = mates.filter((x) => dist(x, c) < 17).length, enough = !foes || (here > foes && this.stat(f, 'strategy') > 40);
+      const wait = !soon && !enough && dist(f, c) < 15 && mates.length > 1 && mates.some((x) => walkDist(a, x, snap(a, c)) > 19);
       return { at: wait ? { x: f.x, y: f.y } : lead === f ? snap(a, c) : snap(a, { x: c.x + (f.slot - 2) * 1.5, y: c.y + (f.slot % 2 ? 2 : -2) }), watch: c };
     }
     const own = me.def.paths[f.slot].at(-1)!, moved = snap(a, { x: own.x + f.shift.x, y: own.y + f.shift.y }), post = !me.def.eco && clear(a, own, moved) ? moved : own, A = siteCentre(a, 'A'), B = siteCentre(a, 'B');

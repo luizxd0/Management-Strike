@@ -1,5 +1,5 @@
 // The price list: every weapon, piece of equipment and round reward the match uses.
-import { DEFUSE, GUNS, HELMET, KEVLAR, KIT, NADE_INFO, PAY, nadeCost } from './engine/gear.ts';
+import { BLAST, DEFUSE, FIRE, GUNS, HELMET, KEVLAR, KIT, NADE_INFO, PAY, nadeCost } from './engine/gear.ts';
 import { NADES } from './engine/types.ts';
 import { gearIcon, gunIcon } from './art.ts';
 import { h, head, money, type Kid } from './ui.ts';
@@ -16,7 +16,7 @@ export function armouryPage(): Kid {
     h('section', { class: 'card scroll guns' }, h('table', {}, h('tr', {}, ['Weapon', 'Side'].map((t) => h('th', {}, t)), ['Price', 'Kill reward', 'Damage', 'Through armour', 'Magazine', 'Spare magazines', 'Reload'].map((t) => h('th', { class: 'n' }, t))), rows)),
     h('div', { class: 'two', style: 'margin-top:18px' },
       h('section', { class: 'card guns' }, h('h2', {}, 'Equipment'), h('table', {}, item(gearIcon('kevlar'), 'Kevlar', cash(KEVLAR), 'Softens hits to the body'), item(gearIcon('helmet'), 'Helmet', cash(HELMET), 'Softens headshots. Needs Kevlar'), item(gearIcon('kit', '#4fc3e8'), 'Defuse kit', cash(KIT), `CT only. Defuses in ${DEFUSE.kit} seconds instead of ${DEFUSE.bare}`),
-        NADES.map((k) => item(gunIcon(k), k === 'molotov' ? 'Molotov / incendiary' : NADE_INFO[k].name, k === 'molotov' ? `${cash(nadeCost(k, 'atk'))} / ${cash(nadeCost(k, 'def'))}` : cash(nadeCost(k, 'atk')), NADE_INFO[k].max > 1 ? 'Carry up to two' : 'Carry one')))),
+        NADES.map((k) => item(gunIcon(k), k === 'molotov' ? 'Molotov / incendiary' : NADE_INFO[k].name, k === 'molotov' ? `${cash(nadeCost(k, 'atk'))} / ${cash(nadeCost(k, 'def'))}` : cash(nadeCost(k, 'atk')), `${NADE_INFO[k].max > 1 ? 'Carry up to two' : 'Carry one'}${k === 'molotov' ? `. Up to ${FIRE.most * 5} damage a second, through armour` : k === 'he' ? `. Up to ${BLAST.dmg} damage, or ${Math.round(BLAST.dmg * BLAST.armour)} with armour` : ''}`)))),
       h('section', { class: 'card' }, h('h2', {}, 'Money'), h('table', {}, pay('Start of each half', cash(PAY.start)), pay('Most a player can hold', cash(PAY.max)), pay('Win by elimination or time', cash(PAY.win)), pay('Win by explosion or defuse', cash(PAY.objective)), pay('Loss bonus, climbing with each loss', `${cash(PAY.loss[0])} to ${cash(PAY.loss[4])}`), pay('Planted but lost, on top', cash(PAY.planted)), pay('Planting or defusing the bomb', cash(PAY.plant)), pay('Every CT, for each TR killed', cash(PAY.teamKill)), pay('TR still alive when time runs out', cash(0)), pay('Start of each overtime half', cash(PAY.overtime))))),
   ];
 }

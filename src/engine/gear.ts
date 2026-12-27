@@ -38,6 +38,10 @@ export const NADE_INFO: Record<Nade, { name: string; cost: number; max: number }
   smoke: { name: 'Smoke', cost: 300, max: 1 }, flash: { name: 'Flashbang', cost: 200, max: 2 }, he: { name: 'HE grenade', cost: 300, max: 1 }, molotov: { name: 'Molotov', cost: 400, max: 1 },
 };
 export const NADES_MAX = 4;
+/** Fire hits five times a second, for 1 at first and 8 within a second, and armour does not help. A defender's incendiary covers less ground and dies sooner. */
+export const FIRE = { every: 2, most: 8, atk: { r: 2.9, lasts: 7 }, def: { r: 2.4, lasts: 5.5 } };
+/** An HE grenade does 98 at its centre, or 57 through armour, and fades out by `r` cells. Smaller than in CS2, because these maps are. */
+export const BLAST = { dmg: 98, armour: 57 / 98, r: 4.4 };
 /** Defenders carry the incendiary grenade, which costs more than a molotov. */
 export const nadeCost = (k: Nade, side: 'atk' | 'def') => k === 'molotov' && side === 'def' ? 500 : NADE_INFO[k].cost;
 
