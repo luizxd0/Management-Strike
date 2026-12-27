@@ -2,6 +2,7 @@
 import { ARENA, ARENAS, isArenaDef, problems, snap, type ArenaDef } from './maps.ts';
 import { PRESETS, ROLES, STATS, overall, rngFrom, useMaps, type Player, type Rng, type Stat, type Tactic } from './types.ts';
 import { AUTO, autoPick, lean, learn, rating, scout, type Form, type Notes } from './auto.ts';
+import { empty, tally, valid, type PlanStats } from './stats.ts';
 import { Match, type Buying, type Side } from './match.ts';
 
 export interface Team { id: number; name: string; tag: string; color: string; div: number; ids: number[]; money: number; fans: number; maps: Record<string, number>; won: number; lost: number; diff: number; cups: number; titles: number }
@@ -17,6 +18,8 @@ export interface Career {
   custom: (ArenaDef & { on: boolean })[];
   /** How each plan has done, by plan id. */
   form: Record<string, Form>;
+  /** What happened in the rounds each plan was used: in matches, and in the latest practice run. */
+  stats: Record<string, PlanStats>; trials: Record<string, PlanStats>;
   /** What you have seen of each opponent, by team and map. */
   notes: Record<string, Notes>;
   /** Set once the computer teams have home countries. */
@@ -81,7 +84,7 @@ function settle(c: Career) {
 }
 export function newCareer(name: string, tag: string, color: string, seed: number): Career {
   useMaps([]);
-  const c: Career = { v: 1, homes: true, custom: [], form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length, tactics: [], plan: {}, listed: [], offers: [], news: [], intensity: 'normal', practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
+  const c: Career = { v: 1, homes: true, custom: [], stats: {}, trials: {}, form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length, tactics: [], plan: {}, listed: [], offers: [], news: [], intensity: 'normal', practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
   const r = rngFrom(c.rng), level = [78, 69, 60, 52, 44];
   [...TEAMS, name].forEach((n, i) => {
     const div = Math.floor(i / 8), mine = i === TEAMS.length, base = level[div] + bell(r) * 4 - (mine ? 1 : 0);
@@ -216,6 +219,16 @@ export function practice(c: Career, t: Tactic): Match {
   m.restock();
   return m;
 }
+/** Plays a plan against a team just like yours, with a different answer every round. Yields after each round. */
+export function* rehearse(c: Career, t: Tactic, rounds: number): Generator<PlanStats, PlanStats> {
+  const all: Record<string, PlanStats> = {};
+  for (let i = 0; i < rounds; i++) { const m = practice(c, t); m.skip(false); tally(all, m); yield all[t.id]; }
+  const { before } = c.trials[t.id] ?? {}; return (c.trials[t.id] = { ...all[t.id], ...(before && { before }) });
+}
+/** After a change, the last practice result becomes the one to beat. `from` is the plan that was changed, `to` the new version. */
+export function retry(c: Career, from: string, to: string) { const s = c.trials[from]; if (s?.n) c.trials[to] = { ...empty(), before: [s.n, s.w] }; }
+/** Forgets a plan's record. */
+export function forget(c: Career, id: string) { delete c.form[id]; delete c.stats[id]; delete c.trials[id]; }
 /** Plays equal teams on a map, one match per step, so the page stays responsive. */
 export function* balance(map: string, matches: number): Generator<{ atk: number; rounds: number }> {
   let atk = 0, rounds = 0;
@@ -245,7 +258,7 @@ export function saveMap(c: Career, d: ArenaDef, on: boolean) {
 }
 export function deleteMap(c: Career, id: string) {
   c.custom = c.custom.filter((m) => m.id !== id); c.tactics = c.tactics.filter((t) => t.map !== id);
-  delete c.plan[id]; for (const k of Object.keys(c.form)) if (k.startsWith(`${id}:`)) delete c.form[k]; for (const k of Object.keys(c.notes)) if (k.endsWith(`:${id}`)) delete c.notes[k]; for (const t of c.teams) delete t.maps[id];
+  delete c.plan[id]; for (const l of [c.form, c.stats, c.trials]) for (const k of Object.keys(l)) if (k.startsWith(`${id}:`)) delete l[k]; for (const k of Object.keys(c.notes)) if (k.endsWith(`:${id}`)) delete c.notes[k]; for (const t of c.teams) delete t.maps[id];
   syncMaps(c);
 }
 
@@ -259,7 +272,7 @@ export function finishDay(c: Career, m: Match | null) {
     w.money += WIN[w.div]; w.fans = Math.round(w.fans * 1.03 + 40); l.fans = Math.round(l.fans * 0.99);
   }
   if (g && m) {
-    learn(c.form, m);
+    learn(c.form, m); tally(c.stats, m);
     for (const f of m.f) { const best = m.highlights(f).filter((x) => x !== '4K'); if (f.team === 0 && best.length) say(c, `${f.p.nick} against ${foe(c, g).name}: ${best.join(', ').replace(/^A/, 'a')}.`); }
     const k = `${foe(c, g).id}:${m.arena.id}`; c.notes[k] = scout(c.notes[k], m, findPlan);
     const won = m.score[0] > m.score[1];
@@ -412,6 +425,8 @@ export function parseSave(text: string): Career {
   // Saves from before Auto tactics start with a clean record.
   c.form = Object.fromEntries(Object.entries(c.form ?? {}).filter(([, f]) => f && [f.n, f.w, f.e, f.s].every(Number.isFinite)));
   c.notes = Object.fromEntries(Object.entries(c.notes ?? {}).filter(([, n]) => Array.isArray(n) && n.length === 4 && n.every(Number.isFinite)));
+  // Saves from before plan statistics start counting now.
+  const good = (l: unknown) => Object.fromEntries(Object.entries(l ?? {}).filter(([, s]) => valid(s))); c.stats = good(c.stats); c.trials = good(c.trials);
   if (!c.homes) settle(c);
   syncMaps(c);
   return c;

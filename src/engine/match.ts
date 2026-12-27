@@ -36,7 +36,9 @@ const full = (gun: Gun): Held => ({ gun, mag: gun.mag, spare: gun.spare });
 export const inHand = (f: Fighter): Held => (f.main && f.gun === f.main.gun ? f.main : f.side);
 export interface Flying { kind: Nade; from: Pt; to: Pt; t0: number; t1: number; by: Fighter; skill: number }
 /** A finished round: who won and how, the plan each team used, and what their equipment was worth. */
-export interface Round { winner: 0 | 1; how: string; side: 'atk' | 'def'; plan: [string, string]; value: [number, number] }
+export interface Round { winner: 0 | 1; how: string; side: 'atk' | 'def'; plan: [string, string]; value: [number, number];
+  /** Whether the bomb went down, who got the first kill, and for the first team: kills by place in the five, and who fell where, in order. */
+  planted: boolean; first: 0 | 1 | null; kills: number[]; falls: [slot: number, x: number, y: number][] }
 export interface Blast { kind: Nade | 'charge'; x: number; y: number; t: number }
 interface Charge { state: 'held' | 'down' | 'set'; x: number; y: number; by: Fighter | null; t: number; work: number }
 
@@ -687,7 +689,9 @@ export class Match {
     if (this.alone[w] > 1) { const by = this.alive(w)[0] ?? (this.kills.filter((k) => k.round === this.round && k.who.team === w).at(-1)?.who); if (by) this.feats.push({ kind: 'Clutch', by, round: this.round, t: this.t, n: this.alone[w] }); }
     this.losses[l] = Math.min(4, this.losses[l] + 1); this.losses[w] = Math.max(0, this.losses[w] - 1);
     this.score[w]++; const used = (t: 0 | 1) => this.sides[t][t === this.tr ? 'atk' : 'def'].id;
-    this.log.push({ winner: w, how, side: w === this.tr ? 'atk' : 'def', plan: [used(0), used(1)], value: [this.economy[0].value, this.economy[1].value] });
+    const seen = this.kills.filter((k) => k.round === this.round && k.by.team !== k.who.team), tenth = (v: number) => Math.round(v * 10) / 10;
+    this.log.push({ planted, first: seen[0]?.by.team ?? null, kills: [0, 1, 2, 3, 4].map((i) => seen.filter((k) => k.by.team === 0 && k.by.slot === i).length), falls: this.kills.filter((k) => k.round === this.round && k.who.team === 0).map((k) => [k.who.slot, tenth(k.who.x), tenth(k.who.y)]),
+      winner: w, how, side: w === this.tr ? 'atk' : 'def', plan: [used(0), used(1)], value: [this.economy[0].value, this.economy[1].value] });
     // log grew, so `attackers` now describes the next round; the viewer uses `winner` until then.
     this.winner = w; this.message = how; this.phase = 'end'; this.endT = this.t + 3;
   }

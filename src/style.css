@@ -102,7 +102,7 @@ canvas { display: block; width: 100%; height: auto; border-radius: 4px; backgrou
 .board .t > div { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .board .t > div small { overflow: hidden; text-overflow: ellipsis; } @media (max-width: 1000px) { .board .t > div { white-space: normal; } }
 @media (min-width: 1001px) {
   .match { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; } .mid { width: 190px; }
-  .pitch { container-type: size; } .pitch .stage { width: min(100%, 160cqh); } .five { height: min(100cqh, 748px); grid-auto-rows: minmax(0, 1fr); } .guy { overflow: hidden; }
+  .pitch { container-type: size; grid-template-columns: minmax(236px, 1fr) auto minmax(236px, 1fr); } .pitch .stage { width: min(100cqw - 496px, 160cqh); } .five { width: 100%; max-width: 430px; container-type: inline-size; } .five:first-child { justify-self: end; } .five { height: min(100cqh, 748px); grid-auto-rows: minmax(0, 1fr); } .guy { overflow: hidden; }
 }
 /* Shorter windows: the cards say the same in fewer lines, all five alike, instead of being cut off. */
 @container (max-height: 747px) { .kitbag { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; } .kitbag > * { grid-column: 1 / -1; } .kitbag > .arm.sub { grid-column: auto; } .arm.sub { grid-template-columns: 40px minmax(0, 1fr) auto auto; } .arm.sub img { width: 40px; } .arm.sub:nth-child(n + 3) { grid-template-columns: 30px auto; } .arm.sub:nth-child(n + 3) img { width: 30px; } }
@@ -146,3 +146,24 @@ main:has(.people) { max-width: 1700px; } .people > .detail { margin-top: 0; } .p
   .market .actions { position: sticky; bottom: 0; background: var(--card); padding: 10px 0 18px; }
 }
 @media (min-width: 1001px) and (max-height: 800px) { .market .detail { gap: 8px; } .market .detail .face { width: 60px !important; height: 60px !important; } .market .skills { gap: 3px; } }
+
+/* Plan statistics, on the Tactics screen */
+h3 { font-size: 15px; margin-bottom: 5px; } .winrate { display: flex; gap: 12px; align-items: center; line-height: 1.25; } .winrate > b { font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums; } .winrate .gap2 { margin-left: 4px; } .planside { display: grid; gap: 12px; align-content: start; } .planside h2 { margin: 0; } .planside .scout { margin: 0; font-size: 14px; }
+.skill.rate { grid-template-columns: 104px 1fr 38px; } .slim { font-size: 14px; } .slim th, .slim td { padding: 4px 3px; } .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; } .tips { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 5px; } .tstats:not(.editing) .tactic canvas { cursor: default; } .tstats:not(.editing) .tactic { grid-template-columns: 200px minmax(0, 1fr) 300px; } .compare { padding: 0 12px !important; overflow: auto; } .compare .pick td, .compare .pick th { padding: 6px 8px; } .progress { font-variant-numeric: tabular-nums; }
+.head .seg button { padding: 7px 12px; }
+@media (min-width: 1001px) {
+  main:has(.tstats) { height: 100vh; height: 100dvh; padding-top: 18px; padding-bottom: 16px; overflow: hidden; } .tstats { height: 100%; display: flex; flex-direction: column; } .tstats > .head { flex: none; margin-bottom: 12px; } .tstats .tactic { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); } .tstats .tactic > aside { max-height: 100%; overflow-y: auto; }
+  .tactic .plans { align-content: start; } .tmid .hint { margin: 6px 0; } .tmid { min-height: 0; height: 100%; display: grid; grid-template-rows: auto minmax(150px, 1fr) auto minmax(0, max-content); } .fallmap { container-type: size; } .fallmap .stage { width: min(100%, 160cqh); margin: 0 auto; } .compare { max-height: 38vh; }
+  .compare .pick { border-collapse: separate; border-spacing: 0; } .compare .pick th { position: sticky; top: 0; background: var(--card); }
+}
+@media (min-width: 1001px) and (max-width: 1500px) { .tstats:not(.editing) .tactic { grid-template-columns: 170px minmax(0, 1fr) 270px; } .plans > button { flex-direction: column; align-items: flex-start; gap: 1px; line-height: 1.2; } .plans small, .plans .auto small { text-align: left; } .tstats > .head { flex-wrap: nowrap; } .tstats > .head > div:first-child { flex: 1 1 160px; } .tstats > .head > .row { flex: none; gap: 6px; } .tstats > .head button, .tstats > .head select { padding: 6px 9px; } .compare .pick td, .compare .pick th { padding: 5px 6px; } }
+@media (min-width: 1001px) and (max-width: 1300px) { .tstats > .head { flex-wrap: wrap; } .tstats > .head p { display: none; } }
+@media (max-width: 1000px) { .tstats .tactic, .tstats:not(.editing) .tactic { grid-template-columns: minmax(0, 1fr); } .tmid { min-width: 0; } .tmid .tools2 { flex-wrap: wrap; } }
+
+/* The cards take the room beside the map, and use it for larger print. */
+@container (min-width: 290px) { .guy { padding-inline: 12px; } .guy .info b { font-size: 17px; } .arm { grid-template-columns: 72px 1fr auto 30px; font-size: 15px; } .arm img { width: 72px; } .arm b { font-size: 17px; } .gear { font-size: 15px; } .bag { gap: 4px; } }
+@container (min-height: 942px) { .five { height: 940px; } .guy { grid-template-columns: 52px 1fr; padding-block: 10px; row-gap: 5px; } .guy .face { width: 52px !important; height: 52px !important; } .guy .info b { font-size: 19px; } .guy .info .line { height: 24px; } .arm { height: 25px; } .arm.sub { height: 21px; font-size: 15px; } .kitbag > .line { height: 24px; } .hp { height: 5px; } }
+/* Statistics and the plan editor */
+.editing .tmid { grid-template-rows: auto auto minmax(150px, 1fr); } .editing .tmid .hint { grid-row: 2; margin-top: 0; } .editing .tmid .fallmap { grid-row: 3; }
+@media (min-width: 1001px) and (max-width: 1500px) { .editing .tools2 button { padding: 6px 8px; font-size: 14px; } .editing .tools2 { gap: 5px; } }
+@media (max-width: 1000px) { .pitch { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .guy { overflow: hidden; grid-template-columns: 40px minmax(0, 1fr); } .guy > * { min-width: 0; } .guy .cash { gap: 4px; } .guy .cash small { overflow: hidden; text-overflow: ellipsis; } }

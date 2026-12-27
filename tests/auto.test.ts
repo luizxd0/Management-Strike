@@ -9,7 +9,7 @@ const MAP = 'saltmarket', career = () => C.newCareer('Test Five', 'TST', '#1f5fa
 const blank = () => C.buildMatch(career(), MAP);
 const plans = (side: 'atk' | 'def') => PRESETS.filter((t) => t.map === MAP && t.side === side && !t.eco);
 const picks = (side: 'atk' | 'def', form: Record<string, Form>, m: Match = blank(), notes?: Notes) => { const r = rngFrom({ s: 7 }), n: Record<string, number> = {}; for (let i = 0; i < 2000; i++) { const { plan } = autoPick(r, plans(side), form, m, notes); n[plan.name] = (n[plan.name] ?? 0) + 1 / 2000; } return n; };
-const round = (won: boolean, plan: string, mine: number, theirs: number): Round => ({ winner: won ? 0 : 1, how: '', side: won ? 'atk' : 'def', plan: [plan, ''], value: [mine, theirs] });
+const round = (won: boolean, plan: string, mine: number, theirs: number): Round => ({ winner: won ? 0 : 1, how: '', side: won ? 'atk' : 'def', plan: [plan, ''], value: [mine, theirs], planted: false, first: null, kills: [0, 0, 0, 0, 0], falls: [] });
 
 test('Auto rotates while it knows nothing, then favours what wins and drops what loses', () => {
   const start = picks('atk', {}); assert.equal(Object.keys(start).length, 6); assert.ok(Math.max(...Object.values(start)) < 0.35);
