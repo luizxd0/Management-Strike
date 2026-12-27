@@ -1,0 +1,603 @@
+// The match itself: a 10 Hz simulation of ten players. The viewer only draws this,
+// so a watched match and an instant result are the same thing.
+import { ARENA, clear, dist, heading, inSite, isOpen, siteCentre, slide, snap, walkDist, type Arena, type Pt, type Site } from './maps.ts';
+import { BACKSTAB, DEFUSE, FUSE, GUNS, HEAR, HELMET, KEVLAR, KIT, NADE_INFO, NADES_MAX, PAY, PLANT, WALK, nadeCost, type Gun, type GunId } from './gear.ts';
+import type { Nade, Player, Rng, Tactic } from './types.ts';
+
+export const DT = 0.1;
+export { DEFUSE, GUNS, HEAR, NADE_INFO, PLANT, type Gun, type GunId } from './gear.ts';
+const ROUND = 80, SPEED = 4.9, GO = { fast: 0, normal: 24, slow: 42 };
+const STOCK = { atk: { pistol: GUNS.glock, better: GUNS.tec9, smg: GUNS.mac10, light: GUNS.galil }, def: { pistol: GUNS.usp, better: GUNS.fiveseven, smg: GUNS.mp9, light: GUNS.famas } };
+export const REACH = 21, SMOKE_R = 2.6, FIRE_R = 2.3, FLASH_R = 13;
+const BAG: Record<Player['role'], Nade[]> = { Entry: ['flash', 'he', 'flash', 'molotov'], Marksman: ['flash', 'smoke'], Support: ['smoke', 'flash', 'flash', 'he'], Lurker: ['smoke', 'flash', 'he'], Captain: ['smoke', 'molotov', 'flash', 'he'] };
+
+/** How a team spends: `auto` follows the usual economy rules, `save` buys nothing, `force` spends everything. */
+export type Buying = 'auto' | 'save' | 'force';
+export interface Side { name: string; tag: string; color: string; players: Player[]; know: number; atk: Tactic; def: Tactic; buying: Buying; /** Plans to switch to when saving. */ eco?: { atk: Tactic; def: Tactic }; /** Why Auto chose each plan, by plan id. */ why?: Record<string, string> }
+export interface Held { gun: Gun; mag: number; spare: number }
+export interface Fighter {
+  p: Player; team: 0 | 1; slot: number; x: number; y: number; px: number; py: number; ang: number;
+  hp: number; armor: number; helmet: boolean; kit: boolean; main: Held | null; side: Held;
+  /** The gun in hand. */ gun: Gun; reload: number; spray: number; nades: Nade[]; thrown: Set<number>; busy: number; wait: number;
+  money: number; income: number; bought: { item: string; cost: number }[]; moving: boolean;
+  target: Fighter | null; react: number; cool: number; blind: number; leg: number; post: Pt | null; rotateAt: number; rotateTo: Site | null;
+  k: number; d: number; dmg: number; shift: Pt;
+  /** Walking, so silent. */ quiet: boolean; facing: number; stalk: Fighter | null; sized: Fighter | null;
+}
+export interface Noise { x: number; y: number; t: number; by: Fighter; heard: boolean }
+export interface Shot { a: Pt; b: Pt; t: number; hit: boolean; by: Fighter; gun: GunId }
+export interface Kill { t: number; round: number; by: Fighter; who: Fighter; gun: GunId | Nade; head: boolean }
+export interface Drop { x: number; y: number; held: Held | null; kit: boolean; nade: Nade | null }
+export interface Economy { kind: string; value: number; loss: number }
+const full = (gun: Gun): Held => ({ gun, mag: gun.mag, spare: gun.spare });
+export const inHand = (f: Fighter): Held => (f.main && f.gun === f.main.gun ? f.main : f.side);
+export interface Flying { kind: Nade; from: Pt; to: Pt; t0: number; t1: number; by: Fighter; skill: number }
+/** A finished round: who won and how, the plan each team used, and what their equipment was worth. */
+export interface Round { winner: 0 | 1; how: string; side: 'atk' | 'def'; plan: [string, string]; value: [number, number] }
+export interface Blast { kind: Nade | 'charge'; x: number; y: number; t: number }
+interface Charge { state: 'held' | 'down' | 'set'; x: number; y: number; by: Fighter | null; t: number; work: number }
+
+export class Match {
+  arena: Arena; sides: [Side, Side]; rng: Rng;
+  f: Fighter[] = []; score: [number, number] = [0, 0]; log: Round[] = [];
+  /** The attacking team in the round being shown, including its last seconds. */
+  tr: 0 | 1 = 0;
+  t = 0; clock = 0; phase: 'live' | 'set' | 'end' = 'live'; endT = 0; winner: 0 | 1 | null = null; message = '';
+  charge: Charge = { state: 'held', x: 0, y: 0, by: null, t: 0, work: 0 };
+  shots: Shot[] = []; kills: Kill[] = []; smokes: (Pt & { until: number; t: number })[] = []; fires: (Pt & { until: number; t: number; by: Fighter })[] = []; air: Flying[] = []; blasts: Blast[] = []; lastThrow: [number, number] = [-9, -9];
+  seen: [Map<Fighter, Pt & { t: number }>, Map<Fighter, Pt & { t: number }>] = [new Map(), new Map()];
+  /** What each team has heard but not seen: the place is only roughly right. */
+  heard: [Map<Fighter, Pt & { t: number }>, Map<Fighter, Pt & { t: number }>] = [new Map(), new Map()];
+  noises: Noise[] = []; private tick = 0;
+  onRound: (() => void) | null = null;
+  go = false; first: 0 | 1; losses: [number, number] = [1, 1]; drops: Drop[] = []; pickups: { t: number; by: Fighter; what: string }[] = []; economy: [Economy, Economy] = [{ kind: '', value: 0, loss: 0 }, { kind: '', value: 0, loss: 0 }];
+
+  constructor(map: string, sides: [Side, Side], rng: Rng, first?: 0 | 1) {
+    this.arena = ARENA.get(map)!; this.sides = sides; this.rng = rng; this.first = first ?? (rng() < 0.5 ? 0 : 1);
+    sides.forEach((s, team) => s.players.forEach((p, slot) => this.f.push({
+      p, team: team as 0 | 1, slot, x: 0, y: 0, px: 0, py: 0, ang: 0, hp: 0, armor: 0, helmet: false, kit: false, main: null, side: full(GUNS.glock), gun: GUNS.glock, reload: 0, spray: 0, nades: [], thrown: new Set(), busy: 0, wait: 0, money: PAY.start, income: 0, bought: [], moving: false,
+      target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, rotateAt: 0, rotateTo: null, k: 0, d: 0, dmg: 0, shift: { x: 0, y: 0 }, quiet: false, facing: 0, stalk: null, sized: null })));
+    this.startRound();
+  }
+  get round() { return this.log.length; }
+  /** Which team attacks this round: halves of 12, then swaps every 3 in extra time. */
+  get attackers(): 0 | 1 { const n = this.round, flip = n < 24 ? n >= 12 : Math.floor((n - 24) / 3) % 2 === 1; return (flip ? 1 - this.first : this.first) as 0 | 1; }
+  get goal() { const low = Math.min(...this.score); return low < 12 ? 13 : 13 + 3 * (Math.floor((low - 12) / 3) + 1); }
+  alive(team: 0 | 1) { return this.f.filter((x) => x.team === team && x.hp > 0); }
+  stat(f: Fighter, s: keyof Player['stats']) { return f.p.stats[s] * (0.86 + 0.14 * f.p.energy / 100); }
+
+  private startRound() {
+    this.onRound?.();
+    const a = this.arena, atk = this.attackers;
+    this.tr = atk;
+    if (this.round === 12 || (this.round >= 24 && this.round % 3 === 0)) this.losses = [1, 1];
+    this.drops = []; this.pickups = [];
+    for (const f of this.f) {
+      if (this.round === 12) { f.money = PAY.start; f.hp = 0; }
+      if (this.round >= 24 && this.round % 3 === 0) { f.money = PAY.overtime; f.hp = 0; }
+      if (f.hp <= 0) Object.assign(f, { main: null, side: full(STOCK[f.team === atk ? 'atk' : 'def'].pistol), armor: 0, helmet: false, kit: false, nades: [] });
+      // Survivors keep everything, with fresh magazines.
+      if (f.main) f.main = full(f.main.gun);
+      f.side = full(f.side.gun); f.bought = []; f.income = 0; f.reload = 0; f.spray = 0;
+      const s = f.team === atk ? a.atk : a.def, q = snap(a, { x: s.x + [0, 1.6, -1.6, 0.8, -0.8][f.slot], y: s.y + [0, -1.4, 1.2, 2.2, -2.2][f.slot] });
+      Object.assign(f, { ...q, px: q.x, py: q.y, hp: 100, thrown: new Set<number>(), busy: 0, wait: 0, target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, rotateAt: 0, rotateTo: null, moving: false, quiet: false, stalk: null, sized: null, shift: { x: (this.rng() - 0.5) * 4, y: (this.rng() - 0.5) * 4 }, ang: Math.atan2(20 - q.y, 32 - q.x) });
+    }
+    this.buy(0); this.buy(1);
+    this.t = 0; this.clock = ROUND; this.phase = 'live'; this.winner = null; this.message = ''; this.go = false;
+    this.shots = []; this.smokes = []; this.fires = []; this.air = []; this.blasts = []; this.lastThrow = [-9, -9]; this.seen = [new Map(), new Map()]; this.heard = [new Map(), new Map()]; this.noises = [];
+    this.charge = { state: 'held', x: 0, y: 0, by: this.f.find((f) => f.team === atk && f.slot === 2)!, t: 0, work: 0 };
+  }
+
+  private rifle(f: Fighter) { return f.team === this.attackers ? GUNS.ak47 : f.p.id % 2 ? GUNS.m4a1 : GUNS.m4a4; }
+  /** Decides what kind of round the team can afford, then shops for everyone. */
+  private buy(team: 0 | 1, drill = false) {
+    const five = this.f.filter((x) => x.team === team), side = team === this.attackers ? 'atk' : 'def', { buying } = this.sides[team];
+    const pistols = !drill && (this.round === 0 || this.round === 12), last = this.score[1 - team] === this.goal - 1 || this.round === 11, loss = PAY.loss[this.losses[team]];
+    const need = (f: Fighter) => (f.main && f.main.gun.cost >= 1700 ? 0 : this.rifle(f).cost) + (f.armor < 60 ? KEVLAR : 0);
+    const rich = five.reduce((n, f) => n + f.money - need(f), 0) >= 0 && five.filter((f) => f.money >= need(f)).length >= 3;
+    const ahead = !pistols && !rich && this.round > 0 && this.log.at(-1)!.winner === team && (this.round === 1 || this.round === 13);
+    const save = buying === 'save' || (buying === 'auto' && !pistols && !rich && !last && !ahead);
+    // Three saved rifles make it a real round, however little cash is left.
+    const own = this.sides[team], poor = save && five.filter((f) => f.main && f.main.gun.cost >= 1700).length < 3;
+    if (poor && own.eco) own[side] = own.eco[side];
+    // On a save, only spend what still leaves a full buy next round after another loss.
+    const spare = (f: Fighter) => buying === 'save' ? 0 : save ? Math.max(0, f.money + loss - this.rifle(f).cost - KEVLAR - HELMET - (side === 'def' ? KIT : 200)) : f.money;
+    for (const f of five) this.shop(f, side, spare(f), pistols, ahead);
+    // Players with money to spare buy a rifle for a teammate who has none.
+    if (!save && !pistols && !ahead) for (const f of five) if (!f.main) {
+      const g = this.rifle(f), giver = five.filter((x) => x !== f && x.main && x.money >= g.cost).sort((x, y) => y.money - x.money)[0];
+      if (giver) { giver.money -= g.cost; giver.bought.push({ item: `${g.name} for ${f.p.nick}`, cost: g.cost }); f.main = full(g); }
+    }
+    for (const f of five) f.gun = this.t < 0.2 || this.phase === 'end' ? GUNS.knife : (f.main ?? f.side).gun; // everyone runs out with the knife
+    const worth = (f: Fighter) => (f.main?.gun.cost ?? 0) + f.side.gun.cost + (f.armor ? KEVLAR : 0) + (f.helmet ? HELMET : 0) + (f.kit ? KIT : 0) + f.nades.reduce((n, k) => n + nadeCost(k, side), 0);
+    const value = five.reduce((n, f) => n + worth(f), 0);
+    this.economy[team] = { kind: pistols ? 'Pistol round' : poor ? (value >= 9000 ? 'Half buy' : 'Eco') : value >= 19000 ? 'Full buy' : value >= 9000 ? 'Force buy' : 'Light buy', value, loss };
+  }
+
+  private shop(f: Fighter, side: 'atk' | 'def', budget: number, pistols: boolean, ahead: boolean) {
+    const stock = STOCK[side], role = f.p.role;
+    const pay = (item: string, cost: number) => { if (cost > budget || cost > f.money) return false; budget -= cost; f.money -= cost; f.bought.push({ item, cost }); return true; };
+    const primary = (g: Gun, keep: number) => budget >= g.cost + keep && (f.main?.gun.cost ?? 0) < g.cost && pay(g.name, g.cost) && ((f.main = full(g)), true);
+    const sidearm = (g: Gun, keep: number) => budget >= g.cost + keep && f.side.gun.cost < g.cost && pay(g.name, g.cost) && ((f.side = full(g)), true);
+    const vest = () => { if (f.armor < 60 && pay('Kevlar', KEVLAR)) f.armor = 100; };
+    const helmet = () => { if (f.armor && !f.helmet && pay('Helmet', HELMET)) f.helmet = true; };
+    const kit = () => { if (side === 'def' && !f.kit && pay('Defuse kit', KIT)) f.kit = true; };
+    const plan = this.sides[f.team][side].nades.filter((n) => n.slot === f.slot).map((n) => n.kind);
+    const nade = (k: Nade) => f.nades.length < NADES_MAX && f.nades.filter((x) => x === k).length < NADE_INFO[k].max && pay(k === 'molotov' && side === 'def' ? 'Incendiary' : NADE_INFO[k].name, nadeCost(k, side)) && (f.nades.push(k), true);
+    const wants = (list: Nade[]) => { for (const k of new Set(list)) while (f.nades.filter((x) => x === k).length < list.filter((x) => x === k).length && nade(k)); };
+    if (pistols) {
+      wants(plan);
+      if (role === 'Support') kit();
+      if (role === 'Entry' || role === 'Lurker') vest(); else if (role === 'Marksman') sidearm(GUNS.p250, 0);
+      return wants(BAG[role]);
+    }
+    const guard = f.armor < 60 ? KEVLAR : 0, long = this.rifle(f);
+    const awp = role === 'Marksman' && (!f.main || f.main.gun.cost < 1800 || budget >= GUNS.awp.cost + 1500) && primary(GUNS.awp, guard);
+    if (!awp && (f.main?.gun.cost ?? 0) < 1800) {
+      const smg = ahead && role !== 'Captain' && role !== 'Marksman' && primary(stock.smg, guard);
+      if (!smg && !primary(long, guard) && !(role === 'Marksman' && primary(GUNS.ssg08, guard)) && !primary(stock.light, guard)) primary(stock.smg, guard);
+    }
+    if (!f.main && !(role === 'Entry' && sidearm(GUNS.deagle, guard)) && !sidearm(stock.better, guard)) sidearm(GUNS.p250, 0);
+    vest();
+    if (side === 'atk') helmet();
+    wants(plan); kit(); helmet(); wants(BAG[role]);
+    if (f.main && f.side.gun.cost === 200 && budget > 1500) sidearm(role === 'Entry' ? GUNS.deagle : GUNS.p250, 0);
+  }
+
+  /** Buys again with the current money, for practice rounds. */
+  restock() { this.buy(0, true); this.buy(1, true); }
+
+  private sees(f: Fighter, e: Fighter): boolean {
+    if (f.blind > this.t) return false;
+    const d = dist(f, e);
+    let turn = Math.abs(Math.atan2(e.y - f.y, e.x - f.x) - f.ang) % (Math.PI * 2);
+    if (turn > Math.PI) turn = Math.PI * 2 - turn;
+    if (turn > 1 && d > 3) return false;
+    for (const s of this.smokes) {
+      const k = Math.max(0, Math.min(1, ((s.x - f.x) * (e.x - f.x) + (s.y - f.y) * (e.y - f.y)) / (d * d || 1)));
+      if (d > 2 && Math.hypot(f.x + (e.x - f.x) * k - s.x, f.y + (e.y - f.y) * k - s.y) < SMOKE_R) return false;
+    }
+    return clear(this.arena, f, e);
+  }
+
+  /** Advances one tick. Returns false once the match is over. */
+  step(): boolean {
+    if (this.over) return false;
+    this.t += DT;
+    for (const f of this.f) { f.px = f.x; f.py = f.y; f.moving = false; }
+    if (this.phase === 'end') {
+      if (this.t > this.endT) { if (this.over) return false; this.startRound(); }
+      return true;
+    }
+    const up = this.f.filter((f) => f.hp > 0);
+    this.smokes = this.smokes.filter((s) => s.until > this.t); this.fires = this.fires.filter((s) => s.until > this.t);
+    for (const n of this.air.filter((x) => x.t1 <= this.t)) this.land(n);
+    this.air = this.air.filter((x) => x.t1 > this.t);
+    for (const f of up) { const fire = this.burning(f); if (fire) this.hurt(f, 2.4, fire.by, 'molotov', false); }
+    for (const f of up) this.look(f, up);
+    // Random order each tick, so neither team gets the first shot by default.
+    for (const f of up.map((x) => [this.rng(), x] as const).sort((a, b) => a[0] - b[0]).map((x) => x[1])) if (f.hp > 0) this.act(f);
+    if (this.tick++ % 4 === 0) this.listen(up);
+    this.rules();
+    return true;
+  }
+  get over() { return Math.max(...this.score) >= this.goal; }
+
+  /** Running feet carry; walking ones do not. Anyone in range learns roughly where the runner is. */
+  private listen(up: Fighter[]) {
+    this.noises = this.noises.filter((n) => this.t - n.t < 1);
+    for (const f of up) if (f.moving && !f.quiet && f.hp > 0) {
+      let heard = false;
+      for (const e of up) if (e.team !== f.team && e.hp > 0) {
+        const d = dist(e, f);
+        if (d > HEAR.open || (d > HEAR.wall && !clear(this.arena, e, f))) continue;
+        heard = true;
+        const off = 0.6 + d * (0.2 - this.stat(e, 'strategy') * 0.0012), old = this.heard[e.team].get(f);
+        if (!old || this.t - old.t > 0.3) this.heard[e.team].set(f, { x: f.x + (this.rng() - 0.5) * off, y: f.y + (this.rng() - 0.5) * off, t: this.t });
+      }
+      this.noises.push({ x: f.x, y: f.y, t: this.t, by: f, heard });
+    }
+  }
+  /** The freshest footsteps this player personally could have heard. */
+  private ear(f: Fighter, age: number): (Pt & { t: number }) | undefined {
+    let best: (Pt & { t: number }) | undefined, bd: number = HEAR.open;
+    for (const [e, s] of this.heard[f.team]) if (e.hp > 0 && this.t - s.t < age && dist(s, f) < bd) { best = s; bd = dist(s, f); }
+    return best;
+  }
+  /** Walk instead of run: close to the enemy, before the push, and only when there is time. */
+  private sneaks(f: Fighter): boolean {
+    const c = this.charge, near = this.ear(f, 5) ?? this.lastCall(f), close = !!near && dist(near, f) < 14;
+    if (f.stalk) return true;
+    if (this.phase === 'set') { if (f.team === this.attackers) return false; const need = f.kit ? DEFUSE.kit : DEFUSE.bare, d = dist(f, c); return d < 14 && c.t - this.t > need + d / (SPEED * WALK) + 6; }
+    if (this.phase !== 'live') return false;
+    if (f.team !== this.attackers) return this.t > 12 && !f.rotateTo && !f.rotateAt;
+    const tac = this.sides[f.team].atk;
+    if (tac.tempo === 'fast' || this.go || this.t > 46) return false;
+    return close || (tac.tempo === 'slow' && f.leg > 0) || dist(f, siteCentre(this.arena, tac.site)) < 17;
+  }
+
+  private look(f: Fighter, up: Fighter[]) {
+    let best: Fighter | null = null, bd = Infinity; f.facing = 0;
+    for (const e of up) if (e.team !== f.team && this.sees(f, e)) {
+      f.facing++;
+      const d = dist(f, e) - (e === f.target ? 3 : 0);
+      if (d < bd) { bd = d; best = e; }
+    }
+    if (best && best !== f.target) {
+      const told = this.seen[f.team].get(best), called = told && this.t - told.t < 2.5;
+      f.react = 0.63 - this.stat(f, 'reflex') * 0.0036 - (called ? this.stat(f, 'teamplay') * 0.0032 : 0) - this.stat(f, 'strategy') * (f.moving ? 0.0008 : 0.0022) - (f.team !== this.attackers && this.phase === 'live' && !f.moving ? (dist(f, best) < 9 ? 0.3 : 0.21) : 0) + this.rng() * 0.42;
+      const ear = this.heard[f.team].get(best);
+      if (ear && this.t - ear.t < 1.2 && dist(f, best) < HEAR.open) f.react -= 0.12; // heard them coming
+    }
+    f.target = best;
+    if (best) this.seen[f.team].set(best, { x: best.x, y: best.y, t: this.t });
+  }
+
+  private act(f: Fighter) {
+    // A little carry-over keeps fast guns at their true rate; anything more would fire a burst at once.
+    f.cool = Math.max(f.spray ? -0.03 : 0, f.cool - DT);
+    if (!f.target) f.spray = 0;
+    if (f.busy > this.t) return;
+    const c = this.charge, working = c.by === f && c.work > 0, left = (f.kit ? DEFUSE.kit : DEFUSE.bare) - c.work, hand = inHand(f);
+    // Too late to stop and fight: finish the defuse and hope.
+    const mustDefuse = this.phase === 'set' && f.team !== this.attackers && working && (left < 0.8 || c.t - this.t < left + 2);
+    if (f.reload) {
+      if (this.t >= f.reload) { hand.mag = hand.gun.mag; hand.spare--; f.reload = 0; f.spray = 0; f.cool = 0; }
+      else if (f.target && hand.mag > 0) f.reload = 0;
+      else { this.travel(f, 0.85, true); return; }
+    }
+    if (f.gun === GUNS.knife && !f.stalk && this.t > (f.target ? 0 : 3.5) && (f.main?.mag || f.main?.spare || f.side.mag || f.side.spare)) { const to = f.main ?? f.side; this.swap(f, to.mag || to.spare ? to : f.side); f.busy = this.t + 0.3; return; }
+    if (f.target && !mustDefuse && this.knife(f, f.target)) return;
+    if (f.target && !mustDefuse) {
+      if (working) c.work = 0;
+      f.ang = Math.atan2(f.target.y - f.y, f.target.x - f.x);
+      f.react -= DT;
+      if (!hand.mag) {
+        const other = f.main && hand === f.main ? f.side : f.main;
+        if (other?.mag && (other === f.main || dist(f, f.target) < 18)) this.swap(f, other); else if (hand.spare) f.reload = this.t + hand.gun.reload; else if (other?.spare) this.swap(f, other);
+        else f.gun = GUNS.knife; // nothing left but the knife
+        return;
+      }
+      if (f.react <= 0) while (f.cool <= 1e-6 && hand.mag > 0 && f.target.hp > 0) this.fire(f, f.target, hand);
+      const rushing = f.team === this.attackers && this.sides[f.team].atk.tempo === 'fast' && this.phase === 'live';
+      if (rushing && f.gun.kind !== 'sniper') this.travel(f, 0.4, false);
+      return;
+    }
+    if (!working) {
+      this.grab(f, 1.3);
+      if (f.main && hand !== f.main && (f.main.mag || f.main.spare)) return this.swap(f, f.main);
+      const call = this.lastCall(f);
+      // Reloading throws away what is left in the magazine, so only do it when it is nearly empty and quiet.
+      if (hand.spare && (!hand.mag || (hand.mag <= hand.gun.mag * 0.35 && !(call && this.t - call.t < 2.5)))) f.reload = this.t + hand.gun.reload;
+      if (f.nades.length && f.blind <= this.t && !f.reload && this.lob(f)) return;
+    }
+    this.travel(f, 1, true);
+  }
+  private away(e: Fighter, f: Pt) { const a = Math.abs(Math.atan2(f.y - e.y, f.x - e.x) - e.ang) % (Math.PI * 2); return a > Math.PI ? Math.PI * 2 - a : a; }
+  /** Sneaks up on someone who is looking the other way, or fights on with the knife when out of bullets. */
+  private knife(f: Fighter, e: Fighter): boolean {
+    const d = dist(f, e), back = this.away(e, f) > 1.7 && e.target !== f, dry = !f.side.mag && !f.side.spare && !(f.main?.mag || f.main?.spare);
+    if (f.sized !== e) { f.sized = e; f.stalk = null; if (back && d < 6.5 && f.facing === 1 && this.rng() < 0.25 + this.stat(f, 'nerve') * 0.005) { f.stalk = e; f.gun = GUNS.knife; f.reload = 0; } }
+    if (f.stalk !== e && !dry) return false;
+    if (f.stalk && (!back || f.facing > 1) && d > 1.6 && !dry) { f.stalk = null; this.swap(f, f.main ?? f.side); return true; }
+    f.ang = Math.atan2(e.y - f.y, e.x - f.x); f.gun = GUNS.knife;
+    if (d < 1.25) {
+      if (f.cool > 0) return true;
+      const raw = back ? BACKSTAB : GUNS.knife.dmg; f.cool = GUNS.knife.every;
+      this.hurt(e, e.armor > 0 ? raw * GUNS.knife.pen : raw, f, 'knife', false);
+      if (e.hp > 0) e.ang = Math.atan2(f.y - e.y, f.x - e.x);
+      if (!dry) { f.stalk = null; this.swap(f, f.main ?? f.side); }
+      return true;
+    }
+    // Creep up on someone standing still; run down someone who is moving anyway.
+    const h = heading(this.arena, f, e), l = dist(f, h) || 1, move = Math.min(l, SPEED * DT * (e.moving || dry ? 1 : WALK));
+    Object.assign(f, slide(this.arena, f, f.x + ((h.x - f.x) / l) * move, f.y + ((h.y - f.y) / l) * move)); f.moving = true; f.quiet = !e.moving && !dry;
+    return true;
+  }
+  private swap(f: Fighter, to: Held) { f.gun = to.gun; f.busy = this.t + 0.4; f.reload = 0; f.spray = 0; }
+
+  /** Picks up a better gun, a grenade with room for it, or a defuse kit, lying close by. */
+  private grab(f: Fighter, reach: number) {
+    const got = (what: string) => this.pickups.push({ t: this.t, by: f, what });
+    for (const d of this.drops) {
+      if (dist(d, f) > reach) continue;
+      if (d.kit && !f.kit && f.team !== this.tr) { f.kit = true; d.kit = false; got('Defuse kit'); }
+      if (d.nade && this.room(f, d.nade)) { f.nades.push(d.nade); got(NADE_INFO[d.nade].name); d.nade = null; }
+      if (d.held && this.wants(f, d.held)) {
+        // Swapping leaves the old gun on the floor for someone else.
+        const { gun } = d.held, slot = gun.kind === 'pistol' ? 'side' : 'main', mine = f[slot];
+        f[slot] = d.held; d.held = mine; got(gun.name);
+        if (slot === 'main' || !f.main) { f.gun = gun; f.reload = 0; f.busy = this.t + 0.4; }
+      }
+    }
+    this.drops = this.drops.filter((d) => d.held || d.kit || d.nade);
+  }
+  private room(f: Fighter, k: Nade) { return f.nades.length < NADES_MAX && f.nades.filter((x) => x === k).length < NADE_INFO[k].max; }
+  private wants(f: Fighter, h: Held) {
+    if (!h.mag && !h.spare) return false;
+    if (h.gun.kind === 'pistol') return h.gun.cost > f.side.gun.cost || (!f.side.mag && !f.side.spare);
+    return !f.main || (!f.main.mag && !f.main.spare) || (h.gun.cost >= f.main.gun.cost + 700 && (h.gun.kind !== 'sniper' || f.p.role === 'Marksman'));
+  }
+  /** Like Counter-Strike, the dead leave their best gun, their best grenade and their kit. */
+  private spill(e: Fighter) {
+    const nade = (['molotov', 'smoke', 'he', 'flash'] as const).find((k) => e.nades.includes(k)) ?? null, turn = this.rng() * 6.28;
+    const put = (d: Partial<Drop>, a: number) => { const x = e.x + Math.cos(a) * 0.95, y = e.y + Math.sin(a) * 0.95, ok = isOpen(this.arena, x, y); this.drops.push({ x: ok ? x : e.x, y: ok ? y : e.y, held: null, kit: false, nade: null, ...d }); };
+    put({ held: e.main ?? e.side }, turn);
+    if (nade) put({ nade }, turn + 2.1);
+    if (e.kit) put({ kit: true }, turn + 4.2);
+  }
+
+  private fire(f: Fighter, e: Fighter, hand: Held) {
+    const g = hand.gun, d = dist(f, e), mates = this.alive(f.team).length, foes = this.alive(e.team).length;
+    f.cool += g.every; hand.mag--; f.spray++;
+    const nerve = mates < foes ? 0.5 + this.stat(f, 'nerve') * 0.006 : 1, recoil = 1 / (1 + Math.max(0, f.spray - 4) * 0.02);
+    const chance = Math.max(0.02, Math.min(0.93, (g.acc - g.fall * d) * (0.7 + this.stat(f, 'aim') * 0.0045) * nerve * recoil * (e.moving ? 0.86 : 1) * (f.moving ? (g.kind === 'pistol' || g.kind === 'smg' ? 0.9 : 0.7) : 1)));
+    const hit = this.rng() < chance, miss = hit ? 0 : 0.7;
+    this.shots.push({ a: { x: f.x, y: f.y }, b: { x: e.x + (this.rng() - 0.5) * miss * 2, y: e.y + (this.rng() - 0.5) * miss * 2 }, t: this.t, hit, by: f, gun: g.id });
+    if (this.shots.length > 90) this.shots.shift();
+    if (!hit) return;
+    // Armour covers the body, a helmet covers the head, and nothing covers the legs.
+    const roll = this.rng(), head = roll < 0.12 + this.stat(f, 'aim') * 0.0012, legs = roll > 0.88, covered = !legs && e.armor > 0 && (!head || e.helmet);
+    const raw = g.dmg * (head ? g.head : legs ? 0.75 : 1) * (0.94 + this.rng() * 0.06), dmg = covered ? raw * g.pen : raw;
+    if (covered) { e.armor = Math.max(0, e.armor - (raw - dmg) * 0.5); if (!e.armor) e.helmet = false; }
+    this.hurt(e, dmg, f, g.id, head);
+    if (e.hp > 0 && !e.target) e.ang = Math.atan2(f.y - e.y, f.x - e.x);
+  }
+
+  private hurt(e: Fighter, amount: number, f: Fighter, how: GunId | Nade, head: boolean) {
+    if (e.hp <= 0) return;
+    const dmg = Math.min(e.hp, amount);
+    e.hp -= dmg;
+    if (e.hp < 0.5) e.hp = 0;
+    if (f.team !== e.team) f.dmg += dmg;
+    if (e.hp > 0) return;
+    e.d++;
+    if (f.team !== e.team) {
+      f.k++; this.pay(f, how in GUNS ? GUNS[how as GunId].reward : PAY.nade);
+      if (e.team === this.tr) for (const x of this.f) if (x.team !== e.team) this.pay(x, PAY.teamKill);
+    }
+    this.kills.push({ t: this.t, round: this.round, by: f, who: e, gun: how, head }); f.stalk = null;
+    this.spill(e);
+    this.seen[(1 - e.team) as 0 | 1].delete(e); this.heard[(1 - e.team) as 0 | 1].delete(e);
+    if (this.charge.by === e) { if (this.charge.state === 'held') Object.assign(this.charge, { state: 'down', x: e.x, y: e.y }); this.charge.by = null; this.charge.work = 0; }
+  }
+
+  private pay(f: Fighter, n: number) { const was = f.money; f.money = Math.min(PAY.max, f.money + n); f.income += f.money - was; }
+
+  private travel(f: Fighter, speed: number, turn: boolean) {
+    const a = this.arena, goal = this.loot(f) ?? (f.team === this.attackers ? this.attack(f) : this.defend(f));
+    if (!goal) return;
+    const d = dist(f, goal.at);
+    f.quiet = this.sneaks(f);
+    speed *= f.gun.pace * (f.quiet ? WALK : 1);
+    if (d > 0.35) {
+      const h = heading(a, f, goal.at), l = dist(f, h) || 1, move = Math.min(l, SPEED * speed * DT);
+      const nx = f.x + ((h.x - f.x) / l) * move, ny = f.y + ((h.y - f.y) / l) * move, here = this.burning(f);
+      const ahead = !here && this.fires.some((s) => Math.hypot(nx - s.x, ny - s.y) < FIRE_R + 0.3);
+      // Nobody walks into fire unless the round depends on it, and anyone caught in it gets out.
+      if (ahead && !(this.phase === 'set' && f.team !== this.attackers && this.charge.t - this.t < 14)) { if (turn) f.ang = Math.atan2(h.y - f.y, h.x - f.x); return; }
+      if (here && dist(f, goal.at) < FIRE_R + 1.5) return this.escape(f, here);
+      Object.assign(f, slide(a, f, nx, ny)); f.moving = true;
+      if (turn) f.ang = Math.atan2(h.y - f.y, h.x - f.x) || f.ang;
+    } else if (this.burning(f)) this.escape(f, this.burning(f)!);
+    else if (turn) {
+      // Hold the angle, unless a teammate has just called something in view.
+      const call = [...this.seen[f.team].values()].filter((s) => this.t - s.t < 2 && dist(s, f) < 22 && clear(a, f, s))[0];
+      const ear = this.ear(f, 1.5), w = call && this.rng() < 0.3 + this.stat(f, 'teamplay') * 0.006 ? call : ear && clear(a, f, ear) ? ear : goal.watch;
+      if (w && dist(w, f) > 0.5) f.ang = Math.atan2(w.y - f.y, w.x - f.x);
+    }
+  }
+
+  /** Someone with only a pistol goes for a dropped rifle nearby; a defuser without a kit goes for a kit. */
+  private loot(f: Fighter): { at: Pt; watch?: Pt } | null {
+    const c = this.charge, kit = this.phase === 'set' && f.team !== this.attackers && !f.kit && c.by !== f && c.t - this.t > 12;
+    if (!this.drops.length || (c.by === f && c.work > 0)) return null;
+    // Trading up for a better gun can wait until nobody is around.
+    const call = this.lastCall(f), calm = this.phase === 'live' && !(call && this.t - call.t < 3);
+    const near = this.drops.filter((d) => ((d.held && (!f.main || calm) && d.held.gun.kind !== 'pistol' && this.wants(f, d.held)) || (kit && d.kit) || (calm && d.nade && this.room(f, d.nade) && dist(d, f) < 4)) && dist(d, f) < 6 && !this.fires.some((x) => dist(x, d) < FIRE_R + 1)).sort((a, b) => dist(a, f) - dist(b, f))[0];
+    return near && walkDist(this.arena, f, snap(this.arena, near)) < 9 ? { at: snap(this.arena, near), watch: this.lastCall(f) } : null;
+  }
+
+  private attack(f: Fighter): { at: Pt; watch?: Pt } | null {
+    const a = this.arena, c = this.charge, tac = this.sides[f.team].atk, site = tac.site, mid = siteCentre(a, site);
+    if (c.state === 'set') {
+      // Nobody can defuse in time any more, so get clear of the blast.
+      if (c.t - this.t < DEFUSE.kit && !c.work && dist(f, c) < 15) return { at: snap(a, a.atk), watch: a.atk };
+      // A defuse can be heard: go and stop it instead of guarding a corner with no view of the bomb.
+      if (c.work > 0.3 && dist(f, c) < HEAR.shot / 2) return { at: clear(a, f, c) ? { x: f.x, y: f.y } : snap(a, c), watch: { x: c.x, y: c.y } };
+      if (!f.post) {
+        // Guard from a spot with a view of the bomb: the usual ones if they have it, or else a few steps off it.
+        const spin = f.slot * 1.257, near = [4.5, 3.2, 2].map((d) => snap(a, { x: c.x + Math.cos(spin) * d, y: c.y + Math.sin(spin) * d }));
+        f.post = [...a.holds[site].slice(f.slot, f.slot < 3 ? f.slot + 1 : f.slot), ...near].map((q) => snap(a, q)).find((q) => clear(a, q, c)) ?? snap(a, c);
+      }
+      // Cover the ways defenders come back, from their start and from the other site, or wherever a teammate last called one.
+      return { at: f.post, watch: this.lastCall(f) ?? (f.slot % 2 ? { x: c.x, y: c.y } : heading(a, f.post, f.slot ? siteCentre(a, site === 'A' ? 'B' : 'A') : a.def, 9)) };
+    }
+    if (c.state === 'down') {
+      const near = this.alive(f.team).reduce((m, x) => (dist(x, c) < dist(m, c) ? x : m));
+      if (near === f) { if (dist(f, c) < 0.8) Object.assign(c, { state: 'held', by: f }); return { at: snap(a, c), watch: mid }; }
+    }
+    const path = tac.paths[f.slot];
+    if (f.leg < path.length && this.t < 56) {
+      const next = path[f.leg];
+      if (dist(f, next) < 1.2) {
+        if (next.w && !f.wait) f.wait = this.t + next.w;
+        if (this.t < f.wait) return { at: next, watch: heading(a, f, mid) };
+        f.leg++; f.wait = 0;
+      }
+      if (f.leg < path.length) return { at: path[f.leg], watch: mid };
+    }
+    if (!this.go && this.t < GO[tac.tempo] && this.t < 56) return { at: path.at(-1) ?? mid, watch: heading(a, f, mid) };
+    this.go = true;
+    if (c.by === f && inSite(a, site, f) && !f.target) {
+      c.work += DT;
+      if (c.work >= PLANT) {
+        Object.assign(c, { state: 'set', x: f.x, y: f.y, by: null, t: this.t + FUSE, work: 0 });
+        this.phase = 'set'; this.pay(f, PAY.plant);
+      }
+      return null;
+    }
+    const spread = [[-2.5, -2], [2.5, -1.5], [0, 0], [-1.5, 2.5], [2.5, 2]][f.slot];
+    return { at: snap(a, { x: mid.x + spread[0], y: mid.y + spread[1] }), watch: a.holds[site][f.slot % a.holds[site].length] };
+  }
+
+  burning(f: Pt) { return this.fires.find((s) => dist(s, f) < FIRE_R); }
+  private escape(f: Fighter, fire: Pt) {
+    const out = Math.atan2(f.y - fire.y, f.x - fire.x);
+    for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 2, -2, 3.1]) {
+      const x = f.x + Math.cos(out + turn) * SPEED * DT, y = f.y + Math.sin(out + turn) * SPEED * DT;
+      if (isOpen(this.arena, x, y)) { Object.assign(f, slide(this.arena, f, x, y)); f.moving = true; f.ang = out + turn; return; }
+    }
+  }
+
+  /** Throws a grenade if there is a planned or sensible one right now. */
+  private lob(f: Fighter): boolean {
+    const attacking = f.team === this.attackers, tac = this.sides[f.team][attacking ? 'atk' : 'def'], c = this.charge, call = this.lastCall(f), fresh = call && this.t - call.t < 2.5 ? call : undefined;
+    const has = (k: Nade) => f.nades.includes(k);
+    for (const [i, n] of tac.nades.entries()) {
+      if (n.slot !== f.slot || f.thrown.has(i) || !has(n.kind) || dist(f, n.at) > REACH) continue;
+      if (n.when === 'go' ? !(attacking ? this.go : fresh) : this.t < n.when) continue;
+      f.thrown.add(i);
+      return this.toss(f, n.kind, n.at);
+    }
+    // Keep anything the plan still needs, and leave a gap between improvised throws.
+    const spare = (k: Nade) => has(k) && (this.phase === 'set' || !tac.nades.some((n, i) => n.slot === f.slot && n.kind === k && !f.thrown.has(i)));
+    if (this.t - this.lastThrow[f.team] < 1.3) return false;
+    if (attacking && c.state === 'set' && c.work > 0.4 && dist(f, c) > 4 && dist(f, c) < REACH) { const k = (['molotov', 'he'] as const).find(spare); if (k) return this.toss(f, k, c); }
+    if (fresh) {
+      const d = dist(f, fresh), k = (['flash', 'he', 'molotov'] as const).find(spare);
+      if (k && d > (k === 'flash' ? 4 : 5) && d < 17 && this.alive(f.team).every((x) => k === 'flash' || dist(x, fresh) > 3.6)) return this.toss(f, k, fresh);
+    }
+    if (attacking && this.phase === 'live' && this.go) {
+      const mid = siteCentre(this.arena, tac.site), d = dist(f, mid), k = (['smoke', 'flash', 'molotov'] as const).find(spare);
+      if (k && d < 15) {
+        const posts = this.arena.holds[tac.site].filter((q) => dist(q, f) > 5 && dist(q, f) < REACH);
+        if (posts.length) return this.toss(f, k, k === 'flash' ? mid : posts[Math.floor(this.rng() * posts.length)]);
+      }
+    }
+    return false;
+  }
+  private toss(f: Fighter, kind: Nade, at: Pt): boolean {
+    f.nades.splice(f.nades.indexOf(kind), 1);
+    const skill = this.stat(f, 'utility'), d = dist(f, at), off = (100 - skill) * 0.0035 * d * this.rng(), turn = this.rng() * 6.28;
+    const to = snap(this.arena, { x: at.x + Math.cos(turn) * off, y: at.y + Math.sin(turn) * off });
+    this.air.push({ kind, from: { x: f.x, y: f.y }, to, t0: this.t, t1: this.t + 0.45 + d * 0.035, by: f, skill });
+    f.busy = this.t + 0.4; f.ang = Math.atan2(at.y - f.y, at.x - f.x); this.lastThrow[f.team] = this.t;
+    return true;
+  }
+  private land({ kind, to, by, skill }: Flying) {
+    this.blasts.push({ kind, x: to.x, y: to.y, t: this.t });
+    if (kind === 'smoke') {
+      this.smokes.push({ ...to, t: this.t, until: this.t + 7 + skill * 0.08 });
+      this.fires = this.fires.filter((s) => dist(s, to) > SMOKE_R + 1); // smoke puts fire out
+    } else if (kind === 'molotov') {
+      if (!this.smokes.some((s) => dist(s, to) < SMOKE_R)) this.fires.push({ ...to, t: this.t, until: this.t + 4 + skill * 0.03, by });
+    } else for (const e of this.f) {
+      const d = dist(e, to), ally = e.team === by.team;
+      if (e.hp <= 0 || (d > 1.5 && !clear(this.arena, e, to))) continue;
+      if (kind === 'he') { if (d < 4 && !ally) { const raw = (1 - d / 5) * (34 + skill * 0.3); if (e.armor) e.armor = Math.max(0, e.armor - raw * 0.2); this.hurt(e, raw * (e.armor ? 0.7 : 1), by, 'he', false); } continue; }
+      // A flash blinds anyone who can see it: longest up close and looking at it, briefly from behind.
+      if (d > FLASH_R || e === by || (ally ? this.rng() < 0.8 + skill * 0.0015 : this.rng() > skill * 0.0102 - 0.02)) continue;
+      const turned = this.away(e, to), secs = Math.max(1, skill * 0.075 - 0.6) * (1 - d / 20) * (turned < 1.2 ? 1 : turned < 2 ? 0.55 : 0.2);
+      if (secs > 0.3) { e.blind = Math.max(e.blind, this.t + secs); e.target = null; e.stalk = null; }
+    }
+  }
+
+  private defend(f: Fighter): { at: Pt; watch?: Pt } | null {
+    const a = this.arena, c = this.charge, me = this.sides[f.team];
+    if (c.state === 'set') {
+      const mates = this.alive(f.team), spot = snap(a, c), left = c.t - this.t, takes = (x: Fighter) => walkDist(a, x, spot) / SPEED + (x.kit ? DEFUSE.kit : DEFUSE.bare);
+      // Whoever can finish first goes for it, which is usually someone with a kit.
+      const lead = c.by && c.work > 0 && c.by.team === f.team ? c.by : mates.reduce((m, x) => (takes(x) < takes(m) ? x : m)), foes = this.alive(this.attackers).length;
+      const tooLate = !c.work && takes(lead) > left + 0.5, hopeless = foes >= mates.length * 3 && !!f.main && f.main.gun.cost >= 2700 && !c.work;
+      // Save the guns for next round when there is no time, or no real chance.
+      if (tooLate || hopeless) return { at: walkDist(a, snap(a, a.def), spot) > 14 ? snap(a, a.def) : snap(a, a.atk), watch: c };
+      if (lead === f && dist(f, c) < 1.1) {
+        if (c.by !== f) { c.by = f; c.work = 0; }
+        c.work += DT;
+        return null;
+      }
+      // Gather nearby before going in together, if there is time and a reason to.
+      const soon = left < (lead.kit ? 11 : 17) + 4 + (100 - me.know) * 0.02;
+      const wait = !soon && dist(f, c) < 15 && mates.length > 1 && mates.some((x) => walkDist(a, x, snap(a, c)) > 19);
+      return { at: wait ? { x: f.x, y: f.y } : lead === f ? snap(a, c) : snap(a, { x: c.x + (f.slot - 2) * 1.5, y: c.y + (f.slot % 2 ? 2 : -2) }), watch: c };
+    }
+    const own = me.def.paths[f.slot].at(-1)!, moved = snap(a, { x: own.x + f.shift.x, y: own.y + f.shift.y }), post = !me.def.eco && clear(a, own, moved) ? moved : own, A = siteCentre(a, 'A'), B = siteCentre(a, 'B');
+    if (!f.rotateTo) {
+      const count = { A: 0, B: 0 };
+      for (const [e, s] of this.seen[f.team]) if (this.t - s.t < 4 && e.hp > 0) {
+        const S: Site = dist(s, A) < dist(s, B) ? 'A' : 'B';
+        if (dist(s, S === 'A' ? A : B) < 16) count[S] += c.by === e ? 2 : 1;
+      }
+      // Several sets of footsteps at one site are a reason to move too.
+      for (const [e, s] of this.heard[f.team]) if (this.t - s.t < 3 && e.hp > 0 && !(this.t - (this.seen[f.team].get(e)?.t ?? -9) < 4)) {
+        const S: Site = dist(s, A) < dist(s, B) ? 'A' : 'B';
+        if (dist(s, S === 'A' ? A : B) < 16) count[S] += 0.4;
+      }
+      const hot: Site | null = count.A >= 2 && count.A > count.B ? 'A' : count.B >= 2 && count.B > count.A ? 'B' : null;
+      if (hot && dist(post, hot === 'A' ? A : B) > 10) {
+        f.rotateAt ||= this.t + 5.5 - this.stat(f, 'strategy') * 0.045 - me.know * 0.01;
+        if (this.t >= f.rotateAt) f.rotateTo = hot;
+      } else if (!hot) f.rotateAt = 0;
+    }
+    f.post = f.rotateTo ? snap(a, a.holds[f.rotateTo][f.slot % a.holds[f.rotateTo].length]) : post;
+    return { at: f.post, watch: f.rotateTo ? this.lastCall(f) ?? siteCentre(a, f.rotateTo) : this.approach(f) };
+  }
+
+  /** Where a holding defender looks: the way attackers come in. Every other player covers the middle. */
+  private approach(f: Fighter): Pt {
+    const a = this.arena, ends = (['A', 'M', 'B'] as const).map((l) => snap(a, a.lanes[l].at(-1)!)), post = f.post!;
+    const near = ends.reduce((m, q) => (walkDist(a, post, q) < walkDist(a, post, m) ? q : m)), eye = f.slot % 2 && near !== ends[1] && walkDist(a, post, ends[1]) < 24 ? ends[1] : near;
+    const at = clear(a, post, eye) ? eye : heading(a, post, eye, 9), sway = Math.sin(this.t * 0.9 + f.slot * 2) * 0.3, dx = at.x - f.x, dy = at.y - f.y;
+    return { x: f.x + dx * Math.cos(sway) - dy * Math.sin(sway), y: f.y + dx * Math.sin(sway) + dy * Math.cos(sway) };
+  }
+  private lastCall(f: Fighter): (Pt & { t: number }) | undefined {
+    let best: (Pt & { t: number }) | undefined;
+    for (const s of this.seen[f.team].values()) if (this.t - s.t < 6 && (!best || s.t > best.t)) best = s;
+    return best;
+  }
+
+  private rules() {
+    const atk = this.attackers, def = (1 - atk) as 0 | 1, c = this.charge;
+    if (c.by && c.state === 'held') { c.x = c.by.x; c.y = c.by.y; }
+    if (this.phase === 'live') {
+      this.clock = ROUND - this.t;
+      if (!this.alive(atk).length) return this.end(def, 'Attackers eliminated');
+      if (!this.alive(def).length) return this.end(atk, 'Defenders eliminated');
+      if (this.clock <= 0) return this.end(def, 'Time ran out');
+    } else {
+      this.clock = c.t - this.t;
+      if (c.by && c.work >= (c.by.kit ? DEFUSE.kit : DEFUSE.bare)) { this.pay(c.by, PAY.defuse); return this.end(def, 'Bomb defused'); }
+      if (this.clock <= 0) {
+        this.blasts.push({ kind: 'charge', x: c.x, y: c.y, t: this.t });
+        for (const f of this.f) if (f.hp > 0) { f.hp = Math.max(0, f.hp - Math.max(0, 260 * (1 - dist(f, c) / 12)) * (f.armor ? 0.6 : 1)); if (f.hp < 0.5) { f.hp = 0; f.d++; } }
+        return this.end(atk, 'Bomb exploded');
+      }
+      if (!this.alive(def).length) return this.end(atk, 'Defenders eliminated');
+    }
+  }
+
+  private end(w: 0 | 1, how: string) {
+    const l = (1 - w) as 0 | 1;
+    const planted = this.phase === 'set', prize = how.startsWith('Bomb') ? PAY.objective : PAY.win, consolation = PAY.loss[this.losses[l]] + (planted && l === this.tr ? PAY.planted : 0);
+    for (const f of this.f) {
+      if (f.team === w) this.pay(f, prize);
+      // Attackers who are still alive when time runs out get nothing.
+      else if (!(how === 'Time ran out' && f.hp > 0)) this.pay(f, consolation);
+      if (f.hp > 0) this.grab(f, f.team === w ? 10 : 1.3);
+    }
+    this.losses[l] = Math.min(4, this.losses[l] + 1); this.losses[w] = Math.max(0, this.losses[w] - 1);
+    this.score[w]++; const used = (t: 0 | 1) => this.sides[t][t === this.tr ? 'atk' : 'def'].id;
+    this.log.push({ winner: w, how, side: w === this.tr ? 'atk' : 'def', plan: [used(0), used(1)], value: [this.economy[0].value, this.economy[1].value] });
+    // log grew, so `attackers` now describes the next round; the viewer uses `winner` until then.
+    this.winner = w; this.message = how; this.phase = 'end'; this.endT = this.t + 3;
+  }
+
+  /** Runs to the end of the current round, or of the whole match. */
+  skip(all: boolean) {
+    const from = this.round;
+    for (let i = 0; i < 200000 && !this.over && (all || this.round === from); i++) this.step();
+    if (!all) while (this.phase === 'end' && !this.over) this.step();
+  }
+  rating(f: Fighter) { const n = Math.max(1, this.round); return 0.55 * (f.k / n) / 0.68 + 0.25 * (1 - f.d / n) / 0.32 + 0.2 * (f.dmg / n) / 75; }
+}

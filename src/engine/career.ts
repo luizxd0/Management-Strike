@@ -1,0 +1,377 @@
+// Everything between matches: the fictional world, seasons, money, training and transfers.
+import { ARENA, ARENAS, isArenaDef, problems, snap, type ArenaDef } from './maps.ts';
+import { PRESETS, ROLES, STATS, overall, rngFrom, useMaps, type Player, type Rng, type Stat, type Tactic } from './types.ts';
+import { AUTO, autoPick, lean, learn, rating, scout, type Form, type Notes } from './auto.ts';
+import { Match, type Buying, type Side } from './match.ts';
+
+export interface Team { id: number; name: string; tag: string; color: string; div: number; ids: number[]; money: number; fans: number; maps: Record<string, number>; won: number; lost: number; diff: number; cups: number; titles: number }
+export interface Fixture { a: number; b: number; score?: [number, number]; map?: string }
+export interface Day { kind: 'league' | 'cup'; label: string; games: Fixture[]; done: boolean }
+export interface Offer { player: number; team: number; fee: number }
+export interface News { day: string; text: string }
+export type Intensity = 'light' | 'normal' | 'hard';
+export interface Career {
+  v: 1; rng: { s: number }; season: number; day: number; days: Day[]; teams: Team[]; players: Record<number, Player>; free: number[]; me: number;
+  tactics: Tactic[]; plan: Record<string, { atk: string; def: string; ecoAtk?: string; ecoDef?: string }>; listed: number[]; offers: Offer[]; news: News[]; intensity: Intensity; practice: string; buying: Buying; nextId: number;
+  /** Player-made maps. Unfinished ones, or ones switched off, stay out of matches. */
+  custom: (ArenaDef & { on: boolean })[];
+  /** How each plan has done, by plan id. */
+  form: Record<string, Form>;
+  /** What you have seen of each opponent, by team and map. */
+  notes: Record<string, Notes>;
+}
+/** Index 0 is the top. New managers start at the bottom, in Tier 4. */
+export const TIERS = ['Tier S', 'Tier 1', 'Tier 2', 'Tier 3', 'Tier 4'];
+const LAST = TIERS.length - 1;
+export const SQUAD_MAX = 8, SQUAD_MIN = 5;
+const SPONSOR = [13000, 8000, 4800, 2900, 1800], WIN = [6000, 3400, 2000, 1200, 700], PRIZE = [120000, 60000, 32000, 16000, 8000];
+/** The best overall rating that will consider joining a team in each tier. */
+export const REACH = [99, 82, 74, 66, 58];
+
+// --- The fictional world -------------------------------------------------------
+const TEAMS = ['Northlight', 'Iron Herons', 'Night Ferry', 'Quartz Union', 'Low Orbit', 'Kilnworks', 'Tramline', 'Cobalt Yard', 'Halfmoon Club', 'Rookery', 'Parallel Nine', 'Monsoon Dept', 'Static Bloom', 'Undertow', 'Polar Shift', 'Dust Choir', 'Lucky Sparrow', 'Cinder Row', 'Tin Rocket', 'Violet Hour', 'Concrete Swans', 'Hexline', 'Bad Weather', 'Second Wind', 'Paper Lanterns', 'Granite Post', 'Slow Thunder', 'Copper Kites', 'Blue Hour Five', 'Loose Gravel', 'Winter Garden', 'Plain Sight', 'Harbour Nine', 'Glass Anchor', 'Third Rail Club', 'Orchard Lane', 'Silver Moth', 'Long Weekend', 'Border Collies'];
+const COLORS = ['#c2412d', '#1f5fa8', '#2d7a4b', '#8a4fa3', '#c77d0a', '#0f7f86', '#a83262', '#5a6b1f', '#4753b8', '#8a5a34'];
+const HEAD = ['vel', 'tor', 'kri', 'nax', 'ozu', 'bre', 'fen', 'quil', 'dra', 'mox', 'hal', 'jin', 'rus', 'sko', 'wex', 'yor', 'zem', 'lud', 'pav', 'gri', 'cal', 'nim', 'ash', 'ter', 'vok', 'lin', 'sab', 'dew', 'orr', 'pel'];
+const TAIL = ['k', 'dor', 'mi', 'tzo', 'vyn', 'lo', 'rek', 'sha', 'bit', 'nne', 'ox', 'ary', 'us', 'elle'];
+const PEOPLE: Record<string, [string[], string[]]> = {
+  BRA: [['Caio', 'Davi', 'Renan', 'Igor', 'Tales'], ['Moura', 'Prado', 'Teles', 'Bastos', 'Queiroz']], PRT: [['Rui', 'Duarte', 'Nuno', 'Vasco'], ['Leitao', 'Faria', 'Seabra', 'Pinhal']],
+  DNK: [['Mads', 'Emil', 'Aksel', 'Jeppe'], ['Holt', 'Brandt', 'Friis', 'Skov']], POL: [['Marek', 'Olek', 'Tomek', 'Witold'], ['Zawada', 'Lis', 'Gorski', 'Wrona']],
+  FRA: [['Theo', 'Remy', 'Bastien', 'Loic'], ['Garnier', 'Vasseur', 'Colin', 'Maret']], TUR: [['Emre', 'Kaan', 'Deniz', 'Baris'], ['Aydin', 'Koc', 'Tekin', 'Uslu']],
+  FIN: [['Eero', 'Niko', 'Onni', 'Veeti'], ['Salo', 'Laine', 'Harju', 'Koivu']], KOR: [['Minho', 'Jisung', 'Taeyang', 'Dohyun'], ['Baek', 'Seo', 'Noh', 'Ryu']],
+  ARG: [['Bruno', 'Lautaro', 'Ciro', 'Joaquin'], ['Sosa', 'Ledesma', 'Vera', 'Quiroga']], CAN: [['Owen', 'Miles', 'Jude', 'Reid'], ['Tremblay', 'Walsh', 'Kerr', 'Doyle']],
+};
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const pick = <X>(r: Rng, xs: readonly X[]) => xs[Math.floor(r() * xs.length)];
+const bell = (r: Rng) => (r() + r() + r() - 1.5) / 1.5;
+export const clock = (c: Career) => `Season ${c.season}, day ${Math.min(c.day + 1, c.days.length)}`;
+const say = (c: Career, text: string) => { c.news.unshift({ day: clock(c), text }); c.news.length = Math.min(c.news.length, 60); };
+
+function makePlayer(c: Career, r: Rng, level: number, role: Player['role']): Player {
+  const used = new Set(Object.values(c.players).map((p) => p.nick));
+  let nick = '';
+  do nick = pick(r, HEAD) + pick(r, TAIL); while (used.has(nick) && used.size < HEAD.length * TAIL.length);
+  if (used.has(nick)) nick += c.nextId;
+  const country = pick(r, Object.keys(PEOPLE)), [first, last] = PEOPLE[country], age = 17 + Math.floor(r() * 15);
+  const lean: Partial<Record<Stat, number>> = { Entry: { reflex: 6, strategy: -5 }, Marksman: { aim: 6, teamplay: -4 }, Support: { utility: 9, teamplay: 5, aim: -5 }, Lurker: { nerve: 8, teamplay: -5 }, Captain: { strategy: 10, aim: -6 } }[role];
+  const stats = Object.fromEntries(STATS.map((s) => [s, clamp(Math.round(level + (lean[s] ?? 0) + bell(r) * 9), 15, 97)])) as Record<Stat, number>;
+  const p: Player = { id: c.nextId++, nick, name: `${pick(r, first)} ${pick(r, last)}`, country, age, role, stats, potential: 0, energy: 100, focus: 'aim', kills: 0, deaths: 0, matches: 0 };
+  p.potential = clamp(Math.round(overall(p) + Math.max(0, 27 - age) * (0.8 + r() * 2.2) + 2), 30, 97);
+  c.players[p.id] = p;
+  return p;
+}
+
+export function newCareer(name: string, tag: string, color: string, seed: number): Career {
+  useMaps([]);
+  const c: Career = { v: 1, custom: [], form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length, tactics: [], plan: {}, listed: [], offers: [], news: [], intensity: 'normal', practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
+  const r = rngFrom(c.rng), level = [78, 69, 60, 52, 44];
+  [...TEAMS, name].forEach((n, i) => {
+    const div = Math.floor(i / 8), mine = i === TEAMS.length, base = level[div] + bell(r) * 4 - (mine ? 1 : 0);
+    const ids = ROLES.map((role) => makePlayer(c, r, base + bell(r) * 4, role).id);
+    c.teams.push({ id: i, name: n, tag: mine ? tag : n.split(' ').map((w) => w[0]).join('').padEnd(3, n.slice(1).toUpperCase()).slice(0, 3).toUpperCase(), color: mine ? color : COLORS[i % COLORS.length], div, ids,
+      money: mine ? 40000 : [500000, 220000, 110000, 60000, 30000][div], fans: [70000, 26000, 9000, 3000, 900][div], maps: Object.fromEntries(ARENAS.map((a) => [a.id, Math.round(35 + r() * 45)])), won: 0, lost: 0, diff: 0, cups: 0, titles: 0 });
+  });
+  for (let i = 0; i < 45; i++) c.free.push(makePlayer(c, r, 36 + r() * 34, pick(r, ROLES)).id);
+  for (const a of ARENAS) c.plan[a.id] = { atk: `${a.id}:Split A`, def: `${a.id}:Two, one, two` };
+  schedule(c, r);
+  say(c, `${name} starts out in ${TIERS[LAST]}. Finish in the top two to climb.`);
+  return c;
+}
+
+// --- Seasons --------------------------------------------------------------------
+const shuffle = <X>(r: Rng, xs: X[]) => { for (let i = xs.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [xs[i], xs[j]] = [xs[j], xs[i]]; } return xs; };
+const CUP = ['Cup, first round', 'Cup, round of 32', 'Cup, round of 16', 'Cup quarter-final', 'Cup semi-final', 'Cup final'];
+function schedule(c: Career, r: Rng) {
+  const league: Day[] = Array.from({ length: 14 }, (_, i) => ({ kind: 'league', label: `League round ${i + 1}`, games: [], done: false }));
+  for (let d = 0; d <= LAST; d++) {
+    const t = shuffle(r, c.teams.filter((x) => x.div === d).map((x) => x.id));
+    for (let i = 0; i < 7; i++) {
+      for (let k = 0; k < 4; k++) { const a = t[k], b = t[7 - k]; league[i].games.push({ a, b }); league[i + 7].games.push({ a: b, b: a }); }
+      t.splice(1, 0, t.pop()!); // circle method: the first team stays, the rest rotate
+    }
+  }
+  const cup = CUP.map((label): Day => ({ kind: 'cup', label, games: [], done: false }));
+  // The bottom two tiers play a first round; the eight winners join the other 24 teams.
+  const early = shuffle(r, c.teams.filter((t) => t.div >= LAST - 1).map((t) => t.id));
+  for (let i = 0; i < early.length; i += 2) cup[0].games.push({ a: early[i], b: early[i + 1] });
+  c.days = [];
+  league.forEach((d, i) => { c.days.push(d); const k = [1, 3, 5, 8, 10, 12].indexOf(i); if (k >= 0) c.days.push(cup[k]); });
+  c.day = 0;
+  for (const t of c.teams) t.won = t.lost = t.diff = 0;
+}
+export const table = (c: Career, div: number) => c.teams.filter((t) => t.div === div).sort((a, b) => b.won - a.won || b.diff - a.diff || a.id - b.id);
+export const mine = (c: Career) => c.teams[c.me];
+export const squad = (c: Career, t: Team) => t.ids.map((i) => c.players[i]);
+export const strength = (c: Career, t: Team) => squad(c, t).slice(0, 5).reduce((n, p) => n + overall(p), 0) / 5;
+export const today = (c: Career): Day | undefined => c.days[c.day];
+export const myGame = (c: Career, d = today(c)) => d?.games.find((g) => g.a === c.me || g.b === c.me);
+export const foe = (c: Career, g: Fixture) => c.teams[g.a === c.me ? g.b : g.a];
+
+// --- Matches ---------------------------------------------------------------------
+/** Tactics are kept in two lists: normal rounds, and eco rounds when the team is saving. */
+export const tacticsFor = (c: Career, map: string, side: 'atk' | 'def', eco = false) => [...c.tactics, ...PRESETS].filter((t) => t.map === map && t.side === side && !!t.eco === eco);
+const planKey = (side: 'atk' | 'def', eco: boolean) => eco ? (side === 'atk' ? 'ecoAtk' : 'ecoDef') : side;
+export const isAuto = (c: Career, map: string, side: 'atk' | 'def', eco = false) => c.plan[map]?.[planKey(side, eco)] === AUTO;
+/** The plan set for a kind of round. On Auto, that is the one doing best so far. */
+export const tactic = (c: Career, map: string, side: 'atk' | 'def', eco = false) => { const all = tacticsFor(c, map, side, eco); if (isAuto(c, map, side, eco)) return all.reduce((a, b) => (rating(c.form[b.id]) > rating(c.form[a.id]) ? b : a), all.find((t) => !t.own)!); return all.find((t) => t.id === c.plan[map]?.[planKey(side, eco)]) ?? all.find((t) => !t.own)!; };
+export const setPlan = (c: Career, map: string, side: 'atk' | 'def', id: string, eco = false) => { (c.plan[map] ??= { atk: '', def: '' })[planKey(side, eco)] = id; };
+export function aiTactic(r: Rng, map: string, side: 'atk' | 'def', eco = false) { return pick(r, PRESETS.filter((t) => t.map === map && t.side === side && !!t.eco === eco)); }
+
+/** Every opponent has habits on each map: a favourite site to attack, and one to defend harder. */
+export function habit(team: number, map: string, side: 'atk' | 'def') {
+  let s = team * 7919 + (side === 'atk' ? 17 : 91); for (const k of map) s = (s * 31 + k.charCodeAt(0)) | 0;
+  const r = rngFrom({ s }); r(); return { site: r() < 0.5 ? 'A' : 'B', pull: 0.6 + r() * 0.3 };
+}
+function theirPlan(r: Rng, team: number, map: string, side: 'atk' | 'def', eco = false) {
+  const all = PRESETS.filter((t) => t.map === map && t.side === side && !!t.eco === eco), { site, pull } = habit(team, map, side);
+  const liked = all.filter((t) => (site === 'A' ? lean(t) : -lean(t)) > 0.12), rest = all.filter((t) => !liked.includes(t));
+  return pick(r, liked.length && rest.length ? (r() < pull ? liked : rest) : all);
+}
+export const notesOn = (c: Career, team: number, map: string) => c.notes[`${team}:${map}`];
+const findPlan = (id: string) => PRESETS.find((t) => t.id === id);
+
+/** You ban one map, the opponent bans your best of the rest, and one of the last two is drawn. */
+export function draftMap(c: Career, ban: string): { map: string; theirBan: string } {
+  const g = myGame(c)!, them = foe(c, g), r = rngFrom(c.rng), left = ARENAS.map((a) => a.id).filter((m) => m !== ban);
+  const theirBan = left.reduce((m, x) => (mine(c).maps[x] - them.maps[x] > mine(c).maps[m] - them.maps[m] ? x : m));
+  return { map: pick(r, left.filter((m) => m !== theirBan)), theirBan };
+}
+/** Your team is always side 0. */
+export function buildMatch(c: Career, map: string): Match {
+  const r = rngFrom(c.rng), me = mine(c), them = foe(c, myGame(c)!);
+  const side = (t: Team, own: boolean): Side => ({ name: t.name, tag: t.tag, color: t.color, players: squad(c, t).slice(0, 5), know: t.maps[map], buying: own ? c.buying : 'auto',
+    atk: own ? tactic(c, map, 'atk') : aiTactic(r, map, 'atk'), def: own ? tactic(c, map, 'def') : aiTactic(r, map, 'def') });
+  const sides: [Side, Side] = [side(me, true), side(them, false)];
+  let last: Tactic | null = null;
+  const plan = (m: Pick<Match, 'log' | 'sides' | 'attackers'>) => {
+    const [us, ai] = m.sides, before = m.log.at(-1);
+    // What the opponent saw you attack with last round, including an eco plan.
+    last = m.attackers === 0 && before && (before.side === 'atk') === (before.winner === 0) ? us.atk : null;
+    const leans = last && r() < 0.4 ? PRESETS.find((t) => t.id === `${map}:Lean ${last!.site}`) : undefined;
+    // Your picks apply from the next round. The opponent varies, and starts leaning toward a site you keep hitting.
+    const seen = scout(notesOn(c, them.id, map), m, findPlan);
+    us.why = {}; us.buying = c.buying;
+    const choose = (s: 'atk' | 'def', eco: boolean) => { if (!isAuto(c, map, s, eco)) return tactic(c, map, s, eco); const { plan, why } = autoPick(r, tacticsFor(c, map, s, eco), c.form, m, seen); us.why![plan.id] = why; return plan; };
+    us.atk = choose('atk', false); us.def = choose('def', false); us.eco = { atk: choose('atk', true), def: choose('def', true) };
+    ai.atk = theirPlan(r, them.id, map, 'atk'); ai.def = leans ?? theirPlan(r, them.id, map, 'def');
+    ai.eco = { atk: theirPlan(r, them.id, map, 'atk', r() < 0.7), def: theirPlan(r, them.id, map, 'def', r() < 0.7) };
+  };
+  // Players buy and set off as the match is created, so the first plans have to be in place before it.
+  plan({ log: [], sides, attackers: 0 });
+  const m = new Match(map, sides, r); m.onRound = () => plan(m);
+  return m;
+}
+function quick(c: Career, r: Rng, a: Team, b: Team): [number, number] {
+  const p = 1 / (1 + Math.exp((strength(c, b) - strength(c, a)) / 13)), s: [number, number] = [0, 0];
+  let goal = 13;
+  while (Math.max(...s) < goal) { s[r() < p ? 0 : 1]++; if (s[0] === s[1] && s[0] === goal - 1) goal += 3; }
+  return s;
+}
+
+/** Records today's results and moves on. Pass the finished match if you played one. */
+/** Your five against themselves on one plan, for the tactics editor. */
+export function practice(c: Career, t: Tactic): Match {
+  const five = () => structuredClone(squad(c, mine(c)).slice(0, 5)), r = rngFrom({ s: Math.floor(Math.random() * 1e9) });
+  const side = (name: string, color: string): Side => ({ name, tag: '', color, players: five(), know: 60, buying: 'force', atk: t.side === 'atk' ? t : aiTactic(r, t.map, 'atk'), def: t.side === 'def' ? t : aiTactic(r, t.map, 'def') });
+  const m = new Match(t.map, [side(mine(c).name, mine(c).color), side('Practice', '#6b7280')], r, t.side === 'atk' ? 0 : 1);
+  // An eco plan is tried out with eco money, against a team with everything.
+  for (const f of m.f) f.money = t.eco && f.team === 0 ? 1000 : 9000;
+  m.restock();
+  return m;
+}
+/** Plays equal teams on a map, one match per step, so the page stays responsive. */
+export function* balance(map: string, matches: number): Generator<{ atk: number; rounds: number }> {
+  let atk = 0, rounds = 0;
+  for (let i = 0; i < matches; i++) {
+    const r = rngFrom({ s: i * 7919 + 11 }), players = () => ROLES.map((role, id): Player => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 60, energy: 100, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, 60])) as Record<Stat, number> }));
+    const side = (): Side => ({ name: '', tag: '', color: '', players: players(), know: 50, buying: 'auto', atk: aiTactic(r, map, 'atk'), def: aiTactic(r, map, 'def') });
+    const m = new Match(map, [side(), side()], r);
+    m.onRound = () => { for (const s of m.sides) { s.atk = aiTactic(r, map, 'atk'); s.def = aiTactic(r, map, 'def'); } };
+    while (!m.over) { const k = m.attackers, n = m.round; m.skip(false); if (m.round === n) break; rounds++; if (m.log.at(-1)!.winner === k) atk++; }
+    yield { atk: atk / rounds, rounds };
+  }
+}
+
+// --- Player-made maps ----------------------------------------------------------------
+/** Puts the career's maps into play and repairs anything that pointed at an old version. */
+export function syncMaps(c: Career) {
+  useMaps(c.custom.filter((m) => m.on && !problems(m).length));
+  const r = rngFrom({ s: c.season * 31 + c.custom.length });
+  for (const t of c.teams) for (const a of ARENAS) t.maps[a.id] ??= Math.round(20 + r() * 30);
+  if (!ARENA.has(c.practice)) c.practice = ARENAS[0].id;
+  for (const t of c.tactics) { const a = ARENA.get(t.map); if (a) { t.paths = t.paths.map((l) => l.map((q) => ({ ...snap(a, q), ...(q.w ? { w: q.w } : {}) }))); t.nades = t.nades.map((n) => ({ ...n, at: snap(a, n.at) })); } }
+}
+export function saveMap(c: Career, d: ArenaDef, on: boolean) {
+  const i = c.custom.findIndex((m) => m.id === d.id), next = { ...d, custom: true, on };
+  if (i < 0) c.custom.push(next); else c.custom[i] = next;
+  syncMaps(c);
+}
+export function deleteMap(c: Career, id: string) {
+  c.custom = c.custom.filter((m) => m.id !== id); c.tactics = c.tactics.filter((t) => t.map !== id);
+  delete c.plan[id]; for (const k of Object.keys(c.form)) if (k.startsWith(`${id}:`)) delete c.form[k]; for (const k of Object.keys(c.notes)) if (k.endsWith(`:${id}`)) delete c.notes[k]; for (const t of c.teams) delete t.maps[id];
+  syncMaps(c);
+}
+
+export function finishDay(c: Career, m: Match | null) {
+  const r = rngFrom(c.rng), d = today(c)!, me = mine(c), g = myGame(c);
+  if (g && !m) throw new Error('Today has a match to play first.');
+  for (const x of d.games) {
+    if (x === g) { x.score = g.a === c.me ? [...m!.score] : [m!.score[1], m!.score[0]]; x.map = m!.arena.id; } else x.score = quick(c, r, c.teams[x.a], c.teams[x.b]);
+    const [w, l] = x.score[0] > x.score[1] ? [c.teams[x.a], c.teams[x.b]] : [c.teams[x.b], c.teams[x.a]];
+    if (d.kind === 'league') { const diff = Math.abs(x.score[0] - x.score[1]); w.won++; w.diff += diff; l.lost++; l.diff -= diff; }
+    w.money += WIN[w.div]; w.fans = Math.round(w.fans * 1.03 + 40); l.fans = Math.round(l.fans * 0.99);
+  }
+  if (g && m) {
+    learn(c.form, m);
+    const k = `${foe(c, g).id}:${m.arena.id}`; c.notes[k] = scout(c.notes[k], m, findPlan);
+    const won = m.score[0] > m.score[1];
+    say(c, `${d.label}: ${won ? 'beat' : 'lost to'} ${foe(c, g).name} ${m.score[0]}-${m.score[1]} on ${m.arena.name}.`);
+    for (const f of m.f) { f.p.kills += f.k; f.p.deaths += f.d; f.p.matches++; if (f.team === 0) { f.p.energy = clamp(f.p.energy - 14, 20, 100); f.p.stats.nerve = Math.min(97, f.p.stats.nerve + 0.15); } }
+    me.maps[m.arena.id] = Math.min(100, me.maps[m.arena.id] + 2);
+  }
+  if (d.kind === 'cup') cupNext(c, d, r);
+  money(c); train(c, r); market(c, r);
+  d.done = true; c.day++;
+  if (c.day >= c.days.length) endSeason(c, r);
+}
+function cupNext(c: Career, d: Day, r: Rng) {
+  let winners = d.games.map((x) => (x.score![0] > x.score![1] ? x.a : x.b)), next = c.days.slice(c.day + 1).find((x) => x.kind === 'cup');
+  if (next && d.label === CUP[0]) winners = shuffle(r, [...winners, ...c.teams.filter((t) => t.div < LAST - 1).map((t) => t.id)]);
+  if (next) { for (let i = 0; i < winners.length; i += 2) next.games.push({ a: winners[i], b: winners[i + 1] }); if (winners.includes(c.me)) mine(c).money += 1500; return; }
+  const w = c.teams[winners[0]];
+  w.cups++; w.money += 40000;
+  say(c, w.id === c.me ? 'You won the Cup! 40,000 in prize money.' : `${w.name} won the Cup.`);
+}
+
+// --- Money and training -------------------------------------------------------------
+export const value = (p: Player) => { const age = p.age < 22 ? 1.25 : p.age > 27 ? 0.72 : 1; return Math.round((900 * 1.07 ** (overall(p) - 20) * age * (1 + Math.max(0, p.potential - overall(p)) * 0.02)) / 100) * 100; };
+export const wage = (p: Player) => Math.max(60, Math.round((value(p) * 0.011) / 10) * 10);
+export const income = (t: Team) => Math.round(SPONSOR[t.div] + t.fans * 0.08);
+export const wages = (c: Career, t: Team) => squad(c, t).reduce((n, p) => n + wage(p), 0);
+function money(c: Career) {
+  const me = mine(c);
+  me.money += income(me) - wages(c, me);
+  if (me.money < 0) say(c, 'The account is overdrawn. You cannot sign anyone until it recovers.');
+}
+function train(c: Career, r: Rng) {
+  const k = { light: 0.6, normal: 1, hard: 1.5 }[c.intensity], tire = { light: 0, normal: 3, hard: 8 }[c.intensity], me = mine(c);
+  for (const p of squad(c, me)) {
+    const room = Math.max(0, p.potential - overall(p)), youth = p.age < 21 ? 1.3 : p.age < 25 ? 1 : p.age < 29 ? 0.6 : 0.3;
+    const gain = k * youth * (0.12 + Math.min(20, room) * 0.03) * (p.energy > 45 ? 1 : 0.4) * (0.7 + r() * 0.6);
+    p.stats[p.focus] = Math.min(97, p.stats[p.focus] + (room > 0 ? gain : gain * 0.15));
+    p.energy = clamp(p.energy + 15 - tire, 20, 100);
+  }
+  me.maps[c.practice] = Math.min(100, me.maps[c.practice] + 1.5 * k);
+}
+
+// --- Transfers ----------------------------------------------------------------------
+export const ownerOf = (c: Career, id: number) => c.teams.find((t) => t.ids.includes(id));
+export function asking(c: Career, id: number): number {
+  const t = ownerOf(c, id), p = c.players[id];
+  if (!t) return Math.round(value(p) * 0.3 / 100) * 100; // signing-on fee
+  const star = squad(c, t).every((x) => overall(x) <= overall(p));
+  return Math.round((value(p) * (star ? 1.7 : 1.3)) / 100) * 100;
+}
+/** Why this player can't be signed right now, or null. */
+export function blocked(c: Career, id: number): string | null {
+  const me = mine(c), p = c.players[id];
+  if (me.ids.includes(id)) return 'Already yours';
+  if (me.ids.length >= SQUAD_MAX) return `Squad is full (${SQUAD_MAX})`;
+  if (overall(p) > REACH[me.div]) return 'Wants a higher tier';
+  if (me.money < asking(c, id)) return 'Too expensive';
+  return null;
+}
+export function sign(c: Career, id: number): boolean {
+  if (blocked(c, id)) return false;
+  const me = mine(c), from = ownerOf(c, id), fee = asking(c, id);
+  me.money -= fee;
+  if (from) { from.money += fee; from.ids.splice(from.ids.indexOf(id), 1); refill(c, from, c.players[id]); } else c.free.splice(c.free.indexOf(id), 1);
+  me.ids.push(id);
+  say(c, `Signed ${c.players[id].nick} from ${from?.name ?? 'free agency'} for ${fee.toLocaleString('en')}.`);
+  return true;
+}
+/** A computer team that loses a player takes the free agent closest to that level. */
+function refill(c: Career, t: Team, lost: Player) {
+  if (!c.free.length) c.free.push(makePlayer(c, rngFrom(c.rng), overall(lost) - 3, lost.role).id);
+  const id = c.free.reduce((m, x) => (Math.abs(overall(c.players[x]) - overall(lost)) < Math.abs(overall(c.players[m]) - overall(lost)) ? x : m));
+  c.free.splice(c.free.indexOf(id), 1); t.ids.push(id);
+}
+export function release(c: Career, id: number): boolean {
+  const me = mine(c);
+  if (me.ids.length <= SQUAD_MIN || !me.ids.includes(id)) return false;
+  drop(c, id); c.free.push(id);
+  say(c, `${c.players[id].nick} was released.`);
+  return true;
+}
+function drop(c: Career, id: number) {
+  const me = mine(c);
+  me.ids.splice(me.ids.indexOf(id), 1);
+  c.listed = c.listed.filter((x) => x !== id); c.offers = c.offers.filter((o) => o.player !== id);
+}
+export function acceptOffer(c: Career, o: Offer): boolean {
+  const me = mine(c), t = c.teams[o.team];
+  if (me.ids.length <= SQUAD_MIN || !c.offers.includes(o) || !me.ids.includes(o.player)) return false;
+  const worst = squad(c, t).reduce((m, p) => (overall(p) < overall(m) ? p : m));
+  drop(c, o.player);
+  t.ids.splice(t.ids.indexOf(worst.id), 1, o.player); c.free.push(worst.id);
+  t.money -= o.fee; me.money += o.fee;
+  say(c, `Sold ${c.players[o.player].nick} to ${t.name} for ${o.fee.toLocaleString('en')}.`);
+  return true;
+}
+function market(c: Career, r: Rng) {
+  c.offers = c.offers.filter(() => r() < 0.7);
+  for (const id of c.listed) {
+    if (r() > 0.55 || c.offers.some((o) => o.player === id)) continue;
+    const p = c.players[id], keen = c.teams.filter((t) => t.id !== c.me && t.money > value(p) && squad(c, t).some((x) => overall(x) < overall(p)));
+    if (!keen.length) continue;
+    const t = pick(r, keen), fee = Math.min(t.money, Math.round((value(p) * (0.8 + r() * 0.5)) / 100) * 100);
+    c.offers.push({ player: id, team: t.id, fee });
+    say(c, `${t.name} offer ${fee.toLocaleString('en')} for ${p.nick}.`);
+  }
+  // Computer teams improve through free agency now and then.
+  if (r() < 0.5 && c.free.length) {
+    const t = pick(r, c.teams.filter((x) => x.id !== c.me)), worst = squad(c, t).reduce((m, p) => (overall(p) < overall(m) ? p : m));
+    const up = c.free.map((i) => c.players[i]).filter((p) => overall(p) > overall(worst) + 2 && overall(p) < overall(worst) + 14)[0];
+    if (up) { c.free.splice(c.free.indexOf(up.id), 1, worst.id); t.ids.splice(t.ids.indexOf(worst.id), 1, up.id); }
+  }
+}
+
+function endSeason(c: Career, r: Rng) {
+  const tables = TIERS.map((_, d) => table(c, d)), place = tables[mine(c).div].findIndex((t) => t.id === c.me) + 1;
+  tables.forEach((ts, d) => { ts[0].titles++; ts.forEach((t, i) => { t.money += Math.round(PRIZE[d] / (i + 1)); }); });
+  const from = mine(c).div;
+  for (let d = 0; d < LAST; d++) { for (const t of tables[d].slice(-2)) t.div = d + 1; for (const t of tables[d + 1].slice(0, 2)) t.div = d; }
+  const me = mine(c), now = me.div;
+  for (const p of Object.values(c.players)) {
+    p.age++;
+    const own = me.ids.includes(p.id), room = p.potential - overall(p);
+    for (const s of STATS) {
+      if (p.age > 28 && (s === 'aim' || s === 'reflex')) p.stats[s] = Math.max(15, p.stats[s] - r() * (p.age - 27) * 0.8);
+      else if (!own && room > 0) p.stats[s] = Math.min(97, p.stats[s] + room * (0.1 + r() * 0.25));
+    }
+    p.energy = 100;
+  }
+  // Older players retire from free agency and newcomers take their place.
+  c.free = c.free.filter((id) => { const out = c.players[id].age > 33; if (out) delete c.players[id]; return !out; });
+  for (const t of c.teams) if (t.id !== c.me) for (const p of squad(c, t)) if (p.age > 34) { t.ids.splice(t.ids.indexOf(p.id), 1, makePlayer(c, r, overall(p) - 2, p.role).id); delete c.players[p.id]; }
+  while (c.free.length < 45) { const p = makePlayer(c, r, 36 + r() * 32, pick(r, ROLES)); p.age = 17 + Math.floor(r() * 5); c.free.push(p.id); }
+  c.season++;
+  schedule(c, r);
+  say(c, `You finished ${place} of 8 in ${TIERS[from]}. ${now < from ? `Promoted to ${TIERS[now]}!` : now > from ? `Relegated to ${TIERS[now]}.` : `Another season in ${TIERS[now]}.`}`);
+}
+
+// --- Saves --------------------------------------------------------------------------
+export function parseSave(text: string): Career {
+  const c = JSON.parse(text) as Career;
+  const ok = c?.v === 1 && Array.isArray(c.teams) && c.teams.length === 40 && Array.isArray(c.days) && c.players && c.teams.every((t) => /^#[0-9a-f]{6}$/i.test(t.color) && t.ids.every((i) => c.players[i]));
+  if (!ok) throw new Error('That file is not a Management Strike save.');
+  // Saves from before grenades and custom maps.
+  c.custom = (Array.isArray(c.custom) ? c.custom : []).filter(isArenaDef);
+  c.tactics = c.tactics.filter((t) => Array.isArray(t.paths) && t.paths.length === 5).map((t) => ({ ...t, nades: Array.isArray(t.nades) ? t.nades : [] }));
+  // Saves from before the full economy.
+  if (!['auto', 'save', 'force'].includes(c.buying)) c.buying = 'auto';
+  // Saves from before Auto tactics start with a clean record.
+  c.form = Object.fromEntries(Object.entries(c.form ?? {}).filter(([, f]) => f && [f.n, f.w, f.e, f.s].every(Number.isFinite)));
+  c.notes = Object.fromEntries(Object.entries(c.notes ?? {}).filter(([, n]) => Array.isArray(n) && n.length === 4 && n.every(Number.isFinite)));
+  syncMaps(c);
+  return c;
+}
