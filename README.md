@@ -11,7 +11,7 @@ All teams, players, maps and artwork are original.
 - **Economy:** weapon prices, kill rewards, loss bonuses, armour and defuse kits.
 - **Tactics editor:** draw routes and grenades for attack, defence and eco rounds, then test them live.
 - **Auto tactics:** picks a plan every round from your results, and from what it has seen of the opponent.
-- **Five original maps**, each measured to be fair to both sides, and a **map editor** to build your own.
+- **Six original maps**, each measured to be fair to both sides, and a **map editor** to build your own.
 - **Statistics:** numbers for every plan, practice runs, and a full report after each match.
 
 There is no server and no account. Your career is saved in your browser, and you can export it to a file.

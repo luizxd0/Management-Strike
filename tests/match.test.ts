@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
-import { ARENAS, isOpen, siteCentre, snap, walkDist } from '../src/engine/maps.ts';
+import { ARENAS, clear, isOpen, siteCentre, snap, walkDist } from '../src/engine/maps.ts';
 import { PRESETS, STATS } from '../src/engine/types.ts';
 import { newCareer, buildMatch } from '../src/engine/career.ts';
 
@@ -25,4 +25,7 @@ describe('balance', { concurrency: 9 }, () => {
   for (const a of ARENAS) test(`${a.name} is fair to both sides`, async (t) => { const r = await series(90, 60, 60, '', a.id); t.diagnostic(JSON.stringify(r)); assert.ok(r.atk > 0.4 && r.atk < 0.6, `attack wins ${r.atk}`); assert.ok(r.win > 0.33 && r.win < 0.67, `first team wins ${r.win}`); });
   test('better teams win more, but not always', async (t) => { const [r, big] = await Promise.all([series(90, 68, 60), series(30, 80, 55)]); t.diagnostic(`${r.win} ${big.win}`); assert.ok(r.win > 0.62 && r.win < 0.98); assert.ok(big.win > 0.9); });
   for (const s of STATS) test(`${s} helps on its own`, async (t) => { const sets = await Promise.all((s === 'utility' ? [59, 60, 61] : [60]).map((v) => series(100, v, v, s))), win = sets.reduce((n, r) => n + r.win, 0) / sets.length; t.diagnostic(`${win.toFixed(2)} over ${sets.length * 100} matches`); assert.ok(win > 0.53 && win < 0.98, `${win}`); });
+});
+test('teams cannot see each other from where they start', () => {
+  for (const a of ARENAS) { const near = (q: { x: number; y: number }) => [-2, 0, 2].flatMap((x) => [-2, 0, 2].map((y) => ({ x: q.x + x + 0.1, y: q.y + y + 0.1 }))).filter((s) => isOpen(a, s.x, s.y)); assert.ok(!near(a.atk).some((x) => near(a.def).some((y) => clear(a, x, y))), a.name); }
 });
