@@ -3,6 +3,8 @@ import { FONT, PX, canvas, fade, hash, noise, rgb, round, tint } from './art.ts'
 import { drawProp, layer } from './propart.ts';
 import { HIGH, STAIRS, build, passages, sills, siteFloor, tuck, type Arena, type ArenaDef, type Theme } from './engine/maps.ts';
 import { PROP, footprint, type Prop } from './engine/props.ts';
+import mirage from './engine/arenas/mirage.json' with { type: 'json' };
+import mirageOutline from './engine/arenas/mirage-outline.json' with { type: 'json' };
 
 type G = CanvasRenderingContext2D;
 /** The size of a map's picture. */
@@ -233,18 +235,36 @@ function hung(g: G, a: Arena, L: Look, theme: Theme, bare: boolean) {
 const lower = (L: Look): Look => ({ ...L, floor: L.trim ? '#aeb0ae' : tint(L.floor, -0.28), pave: tint(L.pave, -0.3), roof: tint(L.roof, -0.5), face: tint(L.face, -0.4), trim: L.trim && tint(L.trim, -0.22), light: '#ffffff', paving: L.paving === 'grid' ? 'plate' : L.paving });
 
 /** The rooms of the lower floor: all of them with a rim of wall, the part that has no ground above it, and the part that runs underneath high ground. `arch` holds the walls with such a way underneath, and `deck` is the upper floor. */
-const shapes = new WeakMap<ArenaDef, { all: Path2D; hidden: Path2D; bridge: Path2D; arch: Set<number>; deck: Path2D }>();
+// A thin partition across a tunnel should not cut the lower level into separate rooms.
+function partitions(a: ArenaDef, arch: Set<number>) {
+  const w = a.w ?? 64, h = a.h ?? 40, thin = new Set<number>(), seen = new Set<number>();
+  const wall = (i: number) => '03'.includes(a.cells[i]);
+  const neighbours = (i: number) => {
+    const x = i % w, y = Math.floor(i / w), out: number[] = [];
+    for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++)
+      if ((j || k) && x+k >= 0 && x+k < w && y+j >= 0 && y+j < h) out.push(i+j*w+k);
+    return out;
+  };
+  const underneath = (i: number) => a.under?.[i] === '1' && wall(i) && !arch.has(i) && !seen.has(i);
+  if (a.under) for (let i = 0; i < w*h; i++) if (underneath(i)) {
+    const component = [i]; seen.add(i);
+    for (const k of component) for (const n of neighbours(k)) if (underneath(n)) { seen.add(n); component.push(n); }
+    if (component.every(k => neighbours(k).some(n => !wall(n)))) for (const k of component) thin.add(k);
+  }
+  return thin;
+}
+const shapes = new WeakMap<ArenaDef, { all: Path2D; hidden: Path2D; bridge: Path2D; arch: Set<number>; thin: Set<number>; deck: Path2D }>();
 export function below(a: ArenaDef) {
   let s = shapes.get(a); const w = a.w ?? 64, h = a.h ?? 40, room = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !!a.under && a.under[y * w + x] !== '0';
-  if (s) return s; const { walls: arch } = passages(a);
-  shapes.set(a, (s = { arch, all: pathOf(outlines(w, h, (x, y) => [-1, 0, 1].some((i) => [-1, 0, 1].some((j) => room(x + i, y + j))))), hidden: pathOf(outlines(w, h, (x, y) => room(x, y) && !arch.has(y * w + x) && (a.cells[y * w + x] === '0' || a.cells[y * w + x] === '3'))), bridge: pathOf(outlines(w, h, (x, y) => room(x, y) && (a.cells[y * w + x] === HIGH || arch.has(y * w + x)))), deck: pathOf(outlines(w, h, (x, y) => a.upper?.[y * w + x] === '1')) })); return s;
+  if (s) return s; const { walls: arch } = passages(a), thin = partitions(a, arch);
+  shapes.set(a, (s = { arch, thin, all: pathOf(outlines(w, h, (x, y) => [-1, 0, 1].some((i) => [-1, 0, 1].some((j) => room(x + i, y + j))))), hidden: pathOf(outlines(w, h, (x, y) => room(x, y) && !arch.has(y * w + x) && !thin.has(y * w + x) && (a.cells[y * w + x] === '0' || a.cells[y * w + x] === '3'))), bridge: pathOf(outlines(w, h, (x, y) => room(x, y) && (a.cells[y * w + x] === HIGH || arch.has(y * w + x)))), deck: pathOf(outlines(w, h, (x, y) => a.upper?.[y * w + x] === '1')) })); return s;
 }
 /** What covers players from above: the ground over the floor below, or the upper floor. `cells` are the covered ones, `veil` reaches a little further, over the walls next to them, and `dark` is the shade underneath, deeper the further in. */
 export interface Lid { cells: Uint8Array; veil: Path2D; /** The ways in, and tunnels that always show. */ open: Path2D; dark: HTMLCanvasElement }
 const lids = new WeakMap<Arena, Lid[]>();
 export function lid(a: Arena, i: 0 | 1): Lid {
-  const all = lids.get(a) ?? []; if (all[i]) return all[i]; const { w, h, link } = a, n = w * h, { arch } = below(a), cells = new Uint8Array(n), far = new Float32Array(n).fill(Infinity), queue: number[] = [];
-  const room = (k: number) => (i ? a.deck[k] === 1 : a.under![k] === '1' || link[k] > 0), solid = (k: number) => '03'.includes(a.cells[k]) && !arch.has(k), around = (k: number, all = true) => [1, -1, w, -w, ...(all ? [w + 1, w - 1, -w + 1, -w - 1] : [])].map((o) => k + o).filter((q) => q >= 0 && q < n);
+  const all = lids.get(a) ?? []; if (all[i]) return all[i]; const { w, h, link } = a, n = w * h, { arch, thin } = below(a), cells = new Uint8Array(n), far = new Float32Array(n).fill(Infinity), queue: number[] = [];
+  const room = (k: number) => (i ? a.deck[k] === 1 : a.under![k] === '1' || link[k] > 0), solid = (k: number) => '03'.includes(a.cells[k]) && !arch.has(k) && !thin.has(k), around = (k: number, all = true) => [1, -1, w, -w, ...(all ? [w + 1, w - 1, -w + 1, -w - 1] : [])].map((o) => k + o).filter((q) => q >= 0 && q < n);
   for (let k = 0; k < n; k++) { if (room(k) && !link[k] && (i || !solid(k))) cells[k] = 1; if (i ? !room(k) : link[k]) { far[k] = 0; queue.push(k); } }
   for (let j = 0; j < queue.length; j++) for (const q of around(queue[j], false)) if (room(q) && far[q] > far[queue[j]] + 1) { far[q] = far[queue[j]] + 1; queue.push(q); }
   const [dark, g] = canvas(w, h), deep = (k: number) => (room(k) && far[k] ? (i ? 0.1 : 0.34) * (1 - Math.exp(-far[k] / 1.8)) + 0.04 : 0);
@@ -293,7 +313,9 @@ export function paintMap(def: ArenaDef, z = 0, bare = false): HTMLCanvasElement 
   if (L.trim) {
     put(2, 3, 4);
     for (const [x, y, w, h] of blocks(a.cells, '2', MW, MH)) drawProp(g, { k: 'crate', x: x + w / 2, y: y + h / 2, w, h, a: 0 }, pal);
-    walls(g, a, L, pathOf(outlines(MW, MH, wall, (x, y) => a.cells[y * MW + x] === '3', true)), mat);
+    // Preserve the radar's sub-cell wall angles while the traced grid is intact.
+    const traced = !z && def.id === mirage.id && def.cells === mirage.cells;
+    walls(g, a, L, pathOf(traced ? mirageOutline as [number, number][][] : outlines(MW, MH, wall, (x, y) => a.cells[y * MW + x] === '3', true)), mat);
   } else {
     for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if ('023'.includes(a.cells[y * MW + x])) sg.fillRect(x * PX, y * PX, PX, PX);
     // Contact shadow around everything solid, then a long one for the sun.
@@ -303,7 +325,7 @@ export function paintMap(def: ArenaDef, z = 0, bare = false): HTMLCanvasElement 
   }
   put(1);
   if (!z && def.under?.includes('1')) {
-    const { arch, bridge } = below(live), over = pathOf(outlines(MW, MH, (x, y) => arch.has(y * MW + x))), part = (hidden: boolean) => pathOf(outlines(MW, MH, (x, y) => def.under![y * MW + x] === '1' && !arch.has(y * MW + x) && def.cells[y * MW + x] !== STAIRS && (hidden || def.cells[y * MW + x] !== HIGH) && wall(x, y) === hidden));
+    const { arch, bridge, thin } = below(live), over = pathOf(outlines(MW, MH, (x, y) => arch.has(y * MW + x))), part = (hidden: boolean) => pathOf(outlines(MW, MH, (x, y) => def.under![y * MW + x] === '1' && !arch.has(y * MW + x) && def.cells[y * MW + x] !== STAIRS && (hidden || def.cells[y * MW + x] !== HIGH) && (wall(x, y) && !thin.has(y * MW + x)) === hidden));
     const dark = part(true); g.save(); g.clip(dark, 'evenodd'); g.drawImage(paintMap(def, 1), 0, 0); g.fillStyle = fade(L.shade, 0.3); g.fillRect(0, 0, VW, VH); g.restore();
     g.save(); g.lineJoin = 'round'; g.strokeStyle = fade(L.shade, 0.75); g.lineWidth = 3; g.stroke(dark); g.setLineDash([10, 9]); g.strokeStyle = fade(L.shade, 0.42); g.lineWidth = 2.4; g.stroke(part(false)); g.restore();
     // Walls that players walk underneath.

@@ -18,7 +18,7 @@ test('planned grenades are bought, thrown and take effect', () => {
 });
 test('all guns and grenades see use, and nobody ends below zero health', () => {
   const c = start(), guns = new Set<string>(), blasts = new Set<string>();
-  for (const a of ARENAS) { c.plan = {}; const m = C.buildMatch(c, a.id); while (m.step()) { for (const f of m.f) { guns.add(f.gun.id); assert.ok(f.hp >= 0 && f.hp <= 100 && f.nades.length <= 4 && f.money >= 0); if (f.hp > 0) assert.ok(isOpen(a, f.x, f.y), `${a.name} inside a wall`); } for (const b of m.blasts) blasts.add(b.kind); } }
+  for (const a of ARENAS) { c.plan = {}; const m = C.buildMatch(c, a.id); while (m.step()) { for (const f of m.f) { guns.add(f.gun.id); assert.ok(f.hp >= 0 && f.hp <= 100 && f.nades.length <= 4 && f.money >= 0); if (f.hp > 0) assert.ok(isOpen(a, f.x, f.y, f.z), `${a.name} inside a wall`); } for (const b of m.blasts) blasts.add(b.kind); } }
   for (const g of ['ak47', 'm4a1', 'awp', 'usp', 'glock']) assert.ok(guns.has(g), g);
   for (const b of ['smoke', 'flash', 'he', 'molotov']) assert.ok(blasts.has(b), b);
   assert.ok(Object.keys(GUNS).length === 16);
@@ -36,7 +36,7 @@ test('a custom map can be added, played, edited, saved and deleted', () => {
   const m = C.buildMatch(c, 'map:1'); m.skip(true); assert.ok(m.over);
   c = C.parseSave(JSON.stringify(c)); assert.ok(ARENA.has('map:1'), 'survives a reload');
   C.saveMap(c, { ...d, cells: '0'.repeat(d.cells.length) }); assert.ok(!ARENA.has('map:1'), 'a broken map cannot be used at all'); C.saveMap(c, d);
-  C.deleteMap(c, 'map:1'); assert.equal(c.tactics.length, 0); assert.equal(ARENAS.length, 3);
+  C.deleteMap(c, 'map:1'); assert.equal(c.tactics.length, 0); assert.equal(ARENAS.length, 7);
 });
 test('map problems are explained', () => {
   const d = copyOf('saltmarket');

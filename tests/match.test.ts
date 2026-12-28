@@ -12,7 +12,7 @@ const series = async (...args: (string | number)[]) => JSON.parse((await run(pro
 
 test('every tactic point on every map is walkable from both spawns', () => {
   for (const a of ARENAS) for (const q of [...PRESETS.filter((t) => t.map === a.id).flatMap((t) => t.paths.flat()), siteCentre(a, 'A'), siteCentre(a, 'B')]) {
-    assert.ok(isOpen(a, q.x, q.y));
+    assert.ok(isOpen(a, q.x, q.y, q.z));
     assert.ok(walkDist(a, snap(a, a.atk), q) < 200 && walkDist(a, snap(a, a.def), q) < 200, `${a.name} ${q.x},${q.y}`);
   }
 });

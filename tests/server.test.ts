@@ -31,7 +31,7 @@ test('changing or renewing a password signs out other devices, and blocking keep
   const { people, ids: [boss, ann, bob] } = await club('Boss', 'Ann', 'Bob'), at = async (n: string, w = PASS) => (await people.login(n, w))!.token, by = people.who(await at('Boss'))!, a1 = await at('Ann'), a2 = await at('Ann');
   assert.equal(await people.change(ann, 'wrong', 'another password', a1), false); await assert.rejects(people.change(ann, PASS, 'short', a1), /at least 6/); assert.ok(await people.change(ann, PASS, 'another password', a1)); assert.ok(people.who(a1)); assert.equal(people.who(a2), null); assert.equal(await people.login('Ann', PASS), null);
   const { password } = await people.renew(ann, by); assert.equal(people.who(a1), null); assert.ok(await at('Ann', password)); const b = await at('Bob'); people.set(by, bob, { blocked: true }); assert.equal(people.who(b), null); await assert.rejects(people.login('Bob', PASS), /blocked/); people.set(by, bob, { blocked: false }); assert.ok(await at('Bob'));
-  people.set(by, ann, { admin: true }); const two = (await people.login('Ann', password))!.user; assert.ok(two.admin); assert.throws(() => people.set(two, boss, { admin: false }), /first account/); assert.throws(() => people.set(two, boss, { blocked: true }), /first account/); assert.throws(() => people.set(two, ann, { admin: false }), /another admin/); await assert.rejects(people.renew(boss, two), /under Club/);
+  people.set(by, ann, { admin: true }); const two = (await people.login('Ann', password))!.user; assert.ok(two.admin); assert.throws(() => people.set(two, boss, { admin: false }), /cannot be changed here/); assert.throws(() => people.set(two, boss, { blocked: true }), /cannot be changed here/); assert.throws(() => people.set(two, ann, { admin: false }), /another admin/); await assert.rejects(people.renew(boss, two), /under Club/);
   const l = people.players('', 0); assert.deepEqual([l.total, l.players.map((p) => p.name), l.players.map((p) => p.role)], [3, ['Boss', 'Ann', 'Bob'], ['owner', 'admin', 'player']]); assert.ok(!JSON.stringify(l).includes('scrypt')); assert.equal(people.players('B\u00d3', 0).total, 2); assert.equal(people.players('%', 0).total, 0);
 });
 test('a career is kept per account, and never overwritten by an older one', async () => {
@@ -57,8 +57,13 @@ test('a published map waits for an admin, and only an accepted one reaches other
   for (let i = 0; i < 10; i++) s.publish(bob, { key: key(10 + i), map: { ...one, about: `Number ${i}` } }); assert.throws(() => s.publish(bob, { key: key(30), map: { ...one, about: 'One more' } }), /10 maps waiting/); assert.equal(s.publish(ann, { key: key(31), map: { ...one, about: 'Another player' } }).state, 'waiting');
 });
 test('maps are switched off and on, but three always stay', async () => {
-  const { ids: [ann], maps: s } = await club('Ann'); assert.throws(() => s.turn('coldstack', false), /At least 3/); const { sent } = s.publish(ann, { key: key(1), map: oneFloor('map:1') }); assert.throws(() => s.turn(1, true), /Accept that map first/); s.decide(1, true, '', sent);
-  s.turn('coldstack', false); assert.deepEqual(s.shared().off, ['coldstack']); assert.throws(() => s.turn(1, false), /At least 3/); s.turn('coldstack', true); s.turn(1, false); assert.deepEqual(s.shared(), { off: [], maps: [] }); assert.throws(() => s.turn('nope', false), /gone/);
+  const { ids: [ann], maps: s } = await club('Ann');
+  const extra = ARENAS.filter(a => !a.custom).slice(3).map(a => a.id);
+  for (const id of extra) s.turn(id, false);
+  assert.throws(() => s.turn('coldstack', false), /At least 3/); const { sent } = s.publish(ann, { key: key(1), map: oneFloor('map:1') }); assert.throws(() => s.turn(1, true), /Accept that map first/); s.decide(1, true, '', sent);
+  s.turn('coldstack', false); assert.deepEqual(s.shared().off.sort(), ['coldstack', ...extra].sort()); assert.throws(() => s.turn(1, false), /At least 3/); s.turn('coldstack', true); s.turn(1, false);
+  for (const id of extra) s.turn(id, true);
+  assert.deepEqual(s.shared(), { off: [], maps: [] }); assert.throws(() => s.turn('nope', false), /gone/);
 });
 test('broken maps are refused', async () => {
   const { ids: [ann], maps: s } = await club('Ann'), d = oneFloor('map:1'), no = (q: object, why: RegExp) => assert.throws(() => s.publish(ann, { key: key(1), map: d, ...q }), why);
@@ -86,13 +91,13 @@ test('over the network, everyone gets only what is theirs', async () => {
   } finally { srv.closeAllConnections(); srv.close(); }
 });
 test('matches use accepted maps. Your own are for training, unless yours is the accepted one', () => {
-  const c = C.newCareer('Test', 'TST', '#1f5fa8', 5), mine = named(oneFloor('map:1'), 'Yard'), ids = () => pool().map((a) => a.id).slice(3), share = (d: ArenaDef, n: number) => ({ ...bare(d), id: `pub:${n}`, by: 'Else', mark: mark(d) });
+  const c = C.newCareer('Test', 'TST', '#1f5fa8', 5), mine = named(oneFloor('map:1'), 'Yard'), builtins = ARENAS.filter(a => !a.custom).map(a => a.id), ids = () => pool().filter(a => a.custom).map(a => a.id), share = (d: ArenaDef, n: number) => ({ ...bare(d), id: `pub:${n}`, by: 'Else', mark: mark(d) });
   C.saveMap(c, mine); assert.deepEqual(ids(), []); assert.ok(ARENA.has('map:1') && TRAINING.has('map:1'));
-  C.setShared({ off: ['coldstack'], maps: [share(twoFloors('x'), 1)] }); C.syncMaps(c); assert.deepEqual(pool().map((a) => a.id).sort(), ['oldquarter', 'pub:1', 'saltmarket']); assert.ok(ARENA.has('coldstack'), 'still there to train on');
+  C.setShared({ off: ['coldstack'], maps: [share(twoFloors('x'), 1)] }); C.syncMaps(c); assert.deepEqual(pool().map((a) => a.id).sort(), [...builtins.filter(id => id !== 'coldstack'), 'pub:1'].sort()); assert.ok(ARENA.has('coldstack'), 'still there to train on');
   c.practice = 'coldstack'; C.syncMaps(c); assert.notEqual(c.practice, 'coldstack'); const drawn = new Set<string>(); for (let i = 0; i < 40; i++) drawn.add(C.draftMap(c, 'saltmarket').map); assert.ok(!drawn.has('coldstack') && !drawn.has('map:1') && drawn.size > 0, [...drawn].join());
   const m = C.buildMatch(c, 'pub:1'); m.skip(true); assert.ok(m.over);
   // Accepted just as it is, your own map is the one in matches, with the tactics you drew for it. Once you change it, the accepted version plays on.
   c.custom[0].pub = 2; C.setShared({ off: [], maps: [share(mine, 2)] }); C.syncMaps(c); assert.deepEqual(ids(), ['map:1']); assert.ok(!ARENA.has('pub:2')); C.saveMap(c, { ...c.custom[0], about: 'New.' }); assert.deepEqual(ids(), ['pub:2']); assert.ok(TRAINING.has('map:1')); assert.equal(C.parseSave(JSON.stringify(c)).custom[0].pub, 2);
-  C.setShared({ off: ['coldstack', 'saltmarket'], maps: [] }); C.syncMaps(c); assert.equal(pool().length, 3, 'never fewer than three'); C.setShared({ off: [], maps: [{ ...share(mine, 3), cells: '1' }] }); C.syncMaps(c); assert.equal(pool().length, 3, 'a broken one is ignored');
-  C.setShared({ off: [], maps: [] }); C.deleteMap(c, 'map:1'); assert.equal(ARENAS.length, 3);
+  C.setShared({ off: builtins.slice(2), maps: [] }); C.syncMaps(c); assert.equal(pool().length, builtins.length, 'never fewer than three'); C.setShared({ off: [], maps: [{ ...share(mine, 3), cells: '1' }] }); C.syncMaps(c); assert.equal(pool().length, builtins.length, 'a broken one is ignored');
+  C.setShared({ off: [], maps: [] }); C.deleteMap(c, 'map:1'); assert.equal(ARENAS.length, builtins.length);
 });

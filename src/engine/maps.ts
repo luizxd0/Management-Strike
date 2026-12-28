@@ -1,4 +1,8 @@
-// Original arenas. Everything starts as solid wall; rooms are carved out, then cover is added.
+// Built-in arenas. Rooms are carved out of solid walls before cover is added.
+import dust2 from './arenas/dust2.json' with { type: 'json' };
+import inferno from './arenas/inferno.json' with { type: 'json' };
+import nuke from './arenas/nuke.json' with { type: 'json' };
+import mirage from './arenas/mirage.json' with { type: 'json' };
 import { PROP, PROPS, doorway, footprint, type Prop } from './props.ts';
 /** The usual map size. A map can bring its own, up to the largest. */
 export const MW = 64, MH = 40, SIZE = { minW: 40, minH: 28, maxW: 96, maxH: 72 };
@@ -147,6 +151,7 @@ export const ARENAS: Arena[] = [
     holds: { A: [p(13, 30), p(19, 31), p(12, 29), p(9, 22)], M: [p(27, 20), p(30, 20), p(24, 24)], B: [p(37, 8), p(38, 8), p(40, 4), p(40, 7)] },
     labels: [['Main Street', 38, 36.2], ['Gardens', 56.5, 11.5], ['Houses', 31, 19], ['Chapel', 10, 5.5]],
   }, [[50, 29, 11, 9], [24, 31, 27, 4], [5, 26, 20, 11], [36, 3, 15, 11], [54, 8, 5, 22], [50, 6, 9, 4], [40, 13, 4, 19], [24, 20, 17, 3], [20, 20, 5, 7], [4, 4, 12, 12], [7, 15, 4, 12], [15, 6, 22, 4], [15, 12, 5, 11]]),
+  ...[dust2, inferno, nuke, mirage].map(d => build(d as ArenaDef)),
 ];
 export const ARENA = new Map(ARENAS.map((a) => [a.id, a]));
 /** Maps that can be trained on, but are not played in matches. */
@@ -166,11 +171,19 @@ export const isOpen = (a: Arena, x: number, y: number, z = 0) => a.open[at(a, x,
 /** Whether light gets through a place: over low cover and through windows, but not through closed doors. */
 export const isLit = (a: Arena, x: number, y: number, z = 0) => a.see[at(a, x, y, z)] === 1;
 /** Whether a place is on stairs between the floors. */
-export const onStairs = (a: Arena, q: Pt) => a.floors > 1 && (a.link[at(a, q.x, q.y)] > 0 || a.lift[at(a, q.x, q.y)] > 0);
+export const onStairs = (a: Arena, q: Pt) => a.floors > 1 && joins(a, cell(a, q)).length > 0;
 /** Whether someone can go straight to another floor from here. */
 export const joined = (a: Arena, q: Pt, z: number) => { const c = at(a, q.x, q.y), from = q.z ?? 0; return a.floors > 1 && from !== z && (from + z === 1 ? a.link[c] : from + z === 2 ? a.lift[c] : 0) > 0; };
 /** The same cell on the floors it leads to. */
-export function joins(a: Arena, c: number): number[] { if (a.floors < 2) return NONE; const n = a.w * a.h, k = c % n; if (!a.link[k] && !a.lift[k]) return NONE; return c >= n ? [k] : [...(a.link[k] ? [k + n] : []), ...(a.lift[k] ? [k + 2 * n] : [])]; }
+export function joins(a: Arena, c: number): number[] {
+  if (a.floors < 2) return NONE;
+  const n = a.w * a.h, k = c % n;
+  if (!a.link[k] && !a.lift[k]) return NONE;
+  // A basement corridor can pass directly under a flight up to the catwalk.
+  if (c >= 2 * n) return a.lift[k] ? [k] : NONE;
+  if (c >= n) return a.link[k] ? [k] : NONE;
+  return [...(a.link[k] ? [k + n] : []), ...(a.lift[k] ? [k + 2 * n] : [])];
+}
 const NONE: number[] = [];
 export const siteFloor = (a: ArenaDef, s: Site) => +!!a.low?.includes(s);
 export const inSite = (a: Arena, s: Site, q: Pt) => { const [x, y, w, h] = a.sites[s]; return q.x >= x && q.y >= y && q.x < x + w && q.y < y + h && ((q.z ?? 0) === siteFloor(a, s) || joined(a, q, siteFloor(a, s))); };
@@ -185,7 +198,7 @@ const centre = (a: Arena, i: number): Pt => { const n = a.w * a.h, k = i % n, q:
 export function snap(a: Arena, q: Pt): Pt {
   const z = a.floors > 1 ? q.z ?? 0 : 0, i = at(a, q.x, q.y, z);
   if (a.open[i]) return centre(a, i);
-  const key = `${a.id}:${Math.round(q.x * 2)}:${Math.round(q.y * 2)}${z ? 'u' : ''}`, known = snaps.get(key);
+  const key = `${a.id}:${Math.round(q.x * 2)}:${Math.round(q.y * 2)}:${z}`, known = snaps.get(key);
   if (known) return { ...known };
   let best: Pt = a.atk, bd = Infinity;
   for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) {

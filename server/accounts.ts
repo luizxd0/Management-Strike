@@ -65,7 +65,7 @@ export function accountStore(db: Db) {
     },
     /** Makes someone an admin, or blocks them. The first account stays as it is, and nobody changes themselves. */
     set(by: User, id: unknown, q: { admin?: unknown; blocked?: unknown }) {
-      const r = byId(id); if (r.role === 'owner') throw new Refused('The first account always stays an admin.', 403); if (r.id === by.id) throw new Refused('Ask another admin to change your own account.', 403);
+      const r = byId(id); if (r.role === 'owner') throw new Refused('This account cannot be changed here.', 403); if (r.id === by.id) throw new Refused('Ask another admin to change your own account.', 403);
       if (typeof q.admin === 'boolean') run('UPDATE users SET role = ? WHERE id = ?', q.admin ? 'admin' : 'player', r.id); if (typeof q.blocked === 'boolean') { run('UPDATE users SET blocked = ? WHERE id = ?', +q.blocked, r.id); if (q.blocked) run('DELETE FROM sessions WHERE user = ?', r.id); }
     },
     /** A new password for someone who forgot theirs. It is shown once, and they can change it. */

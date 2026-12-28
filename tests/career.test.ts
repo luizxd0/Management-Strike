@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COUNTRIES, NATIONAL, TIERS, SQUAD_MIN, acceptOffer, asking, bestFive, blocked, nation, ready, swap, buildMatch, draftMap, finishDay, mine, myGame, newCareer, parseSave, release, setHold, sign, squad, strength, table, tacticsFor, today, type Career } from '../src/engine/career.ts';
+import { pool } from '../src/engine/maps.ts';
 import { PRESETS, overall } from '../src/engine/types.ts';
 
 function healthy(c: Career) {
@@ -94,6 +95,7 @@ test('saves from before a map was added, or after one was removed, still play', 
   old.practice = 'gone'; old.plan.gone = { atk: 'own:9', def: 'gone:Lean A' }; old.notes['3:gone'] = [4, 2, 6, 1]; old.form['gone:Rush A'] = { n: 5, w: 2, e: 2, s: 1 };
   old.tactics.push({ id: 'own:9', name: 'Mine', own: true, map: 'gone', side: 'atk', site: 'A', tempo: 'normal', nades: [], paths: Array.from({ length: 5 }, () => [{ x: 9, y: 9 }]) });
   const kept = parseSave(JSON.stringify(old)); assert.equal(kept.practice, 'saltmarket'); assert.ok(kept.teams.every((t) => t.maps.oldquarter >= 20));
-  while (!myGame(kept)) finishDay(kept, null); const { map, theirBan } = draftMap(kept, 'saltmarket'); assert.deepEqual([map, theirBan].sort(), ['coldstack', 'oldquarter']);
+  while (!myGame(kept)) finishDay(kept, null); const { map, theirBan } = draftMap(kept, 'saltmarket'); assert.equal(new Set(['saltmarket', map, theirBan]).size, 3);
+  for (const id of [map, theirBan]) assert.ok(pool().some(a => a.id === id));
   const m = buildMatch(kept, 'oldquarter'); m.skip(true); assert.ok(m.over); finishDay(kept, m);
 });

@@ -190,7 +190,7 @@ function theirPlan(r: Rng, team: number, map: string, side: 'atk' | 'def', eco =
 export const notesOn = (c: Career, team: number, map: string) => c.notes[`${team}:${map}`];
 const findPlan = (id: string) => PRESETS.find((t) => t.id === id);
 
-/** You ban one map, the opponent bans your best of the rest, and one of the last two is drawn. */
+/** You ban one map, the opponent bans your best of the rest, and one remaining map is drawn. */
 export function draftMap(c: Career, ban: string): { map: string; theirBan: string } {
   const g = myGame(c)!, them = foe(c, g), r = rngFrom(c.rng), left = pool().map((a) => a.id).filter((m) => m !== ban);
   const theirBan = left.reduce((m, x) => (mine(c).maps[x] - them.maps[x] > mine(c).maps[m] - them.maps[m] ? x : m));

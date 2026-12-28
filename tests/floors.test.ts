@@ -153,6 +153,16 @@ test('three floors lie on top of each other, and each is reached its own way', (
   assert.ok(walkDist(r, ground, up) > 20 && walkDist(r, down, up) > 30 && dist(ground, up) >= 6); assert.ok(isArenaDef(JSON.parse(JSON.stringify(r)))); assert.equal(isArenaDef({ ...r, upper: 'x' }), false);
   assert.match(problems(stacked([], { upper: carve(40, 28, [FLOOR, [10, 5, 9, 3]]) })).join(), /upper floor/);
 });
+test('a basement under catwalk stairs still needs its own way up', () => {
+  const a = stacked([], { id: 'map:overlap' }), ground = { x: 8.5, y: 13.5, z: 0 }, below = { ...ground, z: 1 };
+  assert.ok(!onStairs(a, below));
+  for (const [from, to] of [[ground, below], [below, ground]]) {
+    const path = trace(a, from, to);
+    assert.deepEqual(path.at(-1), to);
+    assert.ok(path.some(q => q.y >= 20 && q.x < 6));
+  }
+  for (const z of [1, 2]) assert.equal(snap(a, { x: 8.5, y: 10.5, z }).z, z);
+});
 test('people on a catwalk and around it see each other over its edge, but not through it', () => {
   const r = stacked(), edge = { x: 20.5, y: 14.5, z: 2 }, mid = { x: 20.5, y: 13.5, z: 2 }, along = { x: 12.5, y: 13.5, z: 2 };
   for (const [p, q, seen] of [[edge, { x: 20.5, y: 20.5 }, true], [mid, { x: 20.5, y: 22.5 }, true], [mid, { x: 20.5, y: 13.5 }, false], [mid, { x: 24.5, y: 13.5 }, false], [mid, along, true], [{ x: 20.5, y: 6.5 }, { x: 20.5, y: 22.5 }, true], [{ x: 20.5, y: 13.5, z: 1 }, mid, false], [{ x: 20.5, y: 13.5, z: 1 }, { x: 20.5, y: 20.5 }, false]] as [Pt, Pt, boolean][]) { assert.equal(clear(r, p, q), seen, JSON.stringify([p, q])); assert.equal(clear(r, q, p), seen, JSON.stringify([q, p])); }
