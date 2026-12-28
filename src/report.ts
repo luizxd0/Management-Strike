@@ -1,36 +1,37 @@
 // The end of a match: the result, how it went round by round, who played well, and what it means for the season.
-import * as C from './engine/career.ts';
 import type { Match, Round } from './engine/match.ts';
 import { attacker, summary, type Pair } from './engine/summary.ts';
 import { PRESETS } from './engine/types.ts';
-import { gearIcon } from './art.ts';
-import { badge, face, flag } from './parts.ts';
+import { crest, gearIcon } from './art.ts';
+import { face, flag } from './parts.ts';
 import { showStats } from './tactics.ts';
-import { btn, h, money, type Ctx, type Kid } from './ui.ts';
+import { btn, h, type Ctx, type Kid } from './ui.ts';
 
 const tally = (l: string[]) => [...new Set(l)].map((x) => { const n = l.filter((y) => y === x).length; return n > 1 ? `${n} x ${x}` : x; }).join(', ');
 const HOW: Record<string, () => string> = { 'Bomb exploded': () => gearIcon('bomb', '#fff'), 'Bomb defused': () => gearIcon('kit', '#fff'), 'Terrorists eliminated': () => gearIcon('head', '#fff'), 'Counter-Terrorists eliminated': () => gearIcon('head', '#fff') };
-const nth = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n % 10 > 3 || Math.floor((n % 100) / 10) === 1 ? 0 : n % 10]}`;
+export const nth = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n % 10 > 3 || Math.floor((n % 100) / 10) === 1 ? 0 : n % 10]}`;
 
-/** `was` is the bank balance and the day before the result counted. */
-export function reportPage(x: Ctx, m: Match, them: C.Team, was: { money: number; day: C.Day; tier: number; foeTier: number; place: number }): Kid {
-  const { c } = x, me = C.mine(c), s = summary(m), won = m.score[0] > m.score[1], teams = [me, them], color = (t: number) => m.sides[t].color;
+/** How a match looks on screen. `us` is your place in it, and `live` says that you can still change plans. */
+export interface View { us: 0 | 1; live: boolean; label: string; teams: [Shown, Shown]; done: (m: Match) => void }
+export interface Shown { crest: number; tag: string; color: string; country: string | null; under: string }
+/** `facts` is what the result means for you, and `back` the page that comes next. Your team is always the first one here. */
+export function reportPage(x: Ctx, m: Match, teams: [Shown, Shown], label: string, facts: [string, Kid, string?][], back: string): Kid {
+  const { c } = x, s = summary(m), won = m.score[0] > m.score[1], badge = (t: Shown, size: number) => h('img', { src: crest(t.crest, t.tag, t.color), alt: '', class: 'crest', style: `height:${size}px` }), color = (t: number) => m.sides[t].color;
   const crew = (t: 0 | 1) => h('section', { class: 'card crew' }, h('table', {}, h('tr', {}, h('th', {}, h('span', { class: 'tm' }, badge(teams[t], 24), h('b', {}, m.sides[t].name))), h('th', { class: 'n' }, 'K'), h('th', { class: 'n' }, 'D'), h('th', { class: 'n', title: 'Damage per round' }, 'Dmg'), h('th', { class: 'n', title: 'Share of kills that were headshots' }, 'HS'), h('th', { class: 'n', title: 'First kill of the round' }, 'First'), h('th', { class: 'n' }, 'Rating')),
     m.f.filter((f) => f.team === t).sort((a, b) => m.rating(b) - m.rating(a)).map((f) => { const p = s.player(f), r = m.rating(f), best = tally(m.highlights(f)); return h('tr', { class: f === s.star ? 'star' : '' }, h('td', {}, h('span', { class: 'tm' }, face(f.p, color(t), 32), h('span', {}, h('span', { class: 'nm' }, flag(f.p.country, 11), f.p.nick), h('small', { class: best ? 'gold' : '' }, best || f.p.role)))), h('td', { class: 'n' }, f.k), h('td', { class: 'n' }, f.d), h('td', { class: 'n' }, Math.round(f.dmg / m.round)), h('td', { class: 'n' }, `${p.heads}%`), h('td', { class: 'n' }, p.first), h('td', { class: `n rt ${r >= 1.15 ? 'plus' : r < 0.8 ? 'minus' : ''}` }, r.toFixed(2))); })));
   const versus = (label: string, [a, b]: Pair, unit = '') => h('div', { class: 'vsrow' }, h('b', { class: a > b ? 'up' : '' }, `${a}${unit}`), h('div', {}, h('small', {}, label), h('div', { class: 'vsbar' }, h('i', { style: `width:${a + b ? (100 * a) / (a + b) : 50}%;background:${color(0)}` }), h('i', { style: `flex:1;background:${color(1)}` }))), h('b', { class: b > a ? 'up' : '' }, `${b}${unit}`));
   const mark = (q: Round, i: number) => { const t = q.winner, src = HOW[q.how]?.(); return h('div', { class: `rd ${t ? 'low' : ''} ${i === 12 || (i === 24) ? 'half' : ''}`, title: `Round ${i + 1}: ${m.sides[t].name}, ${q.how.toLowerCase()}` }, h('span', { style: `background:${q.side === 'atk' ? '#a86b32' : '#2f6fc4'}` }, src ? h('img', { src, alt: q.how }) : 'T'), h('small', {}, i + 1)); };
-  const f = s.star, sp = s.player(f), planName = (id: string) => [...c.tactics, ...PRESETS].find((t) => t.id === id)?.name ?? 'Deleted plan', next = C.today(c), g = C.myGame(c), rest = next && !g, newSeason = c.day === 0;
-  const place = C.table(c, me.div).findIndex((t) => t.id === me.id) + 1, gain = me.money - was.money;
+  const f = s.star, sp = s.player(f), planName = (id: string) => [...c.tactics, ...PRESETS].find((t) => t.id === id)?.name ?? 'Deleted plan';
   return h('main', { class: `report ${won ? 'won' : 'lost'}` },
-    h('header', {}, h('div', { class: 'side' }, h('div', {}, h('b', {}, m.sides[0].name), h('small', {}, flag(C.nation(c, me)), ' ', C.TIERS[was.tier])), badge(me, 74)),
-      h('div', { class: 'res' }, h('div', { class: 'word' }, won ? 'Victory' : 'Defeat'), h('div', { class: 'score' }, h('span', {}, m.score[0]), h('i', {}, ':'), h('span', {}, m.score[1])), h('small', {}, `${m.arena.name}, ${was.day.label[0].toLowerCase()}${was.day.label.slice(1)}`)),
-      h('div', { class: 'side' }, badge(them, 74), h('div', {}, h('b', {}, m.sides[1].name), h('small', {}, flag(C.nation(c, them)), ' ', C.TIERS[was.foeTier])))),
+    h('header', {}, h('div', { class: 'side' }, h('div', {}, h('b', {}, m.sides[0].name), h('small', {}, flag(teams[0].country), ' ', teams[0].under)), badge(teams[0], 74)),
+      h('div', { class: 'res' }, h('div', { class: 'word' }, won ? 'Victory' : 'Defeat'), h('div', { class: 'score' }, h('span', {}, m.score[0]), h('i', {}, ':'), h('span', {}, m.score[1])), h('small', {}, `${m.arena.name}, ${label[0].toLowerCase()}${label.slice(1)}`)),
+      h('div', { class: 'side' }, badge(teams[1], 74), h('div', {}, h('b', {}, m.sides[1].name), h('small', {}, flag(teams[1].country), ' ', teams[1].under)))),
     h('div', { class: 'halves' }, s.parts.map((p) => h('span', {}, `${p.name} `, h('b', {}, `${p.score[0]}:${p.score[1]}`), p.side && h('small', {}, ` as ${p.side}`)))),
     h('div', { class: 'card flow', role: 'img', 'aria-label': `Rounds in order: ${m.log.map((q) => (q.winner ? 'lost' : 'won')).join(', ')}` }, h('div', { class: 'who' }, h('span', {}, m.sides[0].tag), h('span', {}, m.sides[1].tag)), h('div', { class: 'rds' }, m.log.map(mark))),
     h('div', { class: 'mid3' }, crew(0), h('section', { class: 'card duel' }, versus('Damage per round', s.damage), versus('Headshots', s.heads, '%'), versus('First kills', s.first), versus('Won as TR', s.asTR), versus('Won as CT', s.asCT), versus('Bombs planted', s.plants), versus('Bombs defused', s.defuses), versus('Clutches', s.clutches)), crew(1)),
     h('div', { class: 'low3' },
       h('section', { class: 'card mvp' }, face(f.p, color(f.team), 84), h('div', {}, h('small', { class: 'gold' }, 'Player of the match'), h('h2', {}, flag(f.p.country, 14), ' ', f.p.nick), h('small', {}, `${m.sides[f.team].name}. ${f.k} kills, ${sp.heads}% headshots${m.highlights(f).length ? `, ${tally(m.highlights(f))}` : ''}.`)), h('div', { class: 'big' }, m.rating(f).toFixed(2), h('small', {}, 'rating'))),
       h('section', { class: 'card' }, h('h3', {}, 'Your plans'), h('div', { class: 'used' }, s.plans.slice(0, 6).map((p) => h('div', { title: `${p.side}` }, h('span', {}, planName(p.id)), h('b', { class: p.w * 2 > p.n ? 'plus' : p.w * 2 < p.n ? 'minus' : '' }, `${p.w} of ${p.n}`)))), h('button', { type: 'button', class: 'link', onclick: () => { showStats(m.arena.id); x.show('Tactics'); } }, 'Open plan statistics')),
-      h('section', { class: 'card' }, h('h3', {}, 'What it means'), h('dl', { class: 'facts' }, was.day.kind === 'league' && !newSeason ? h('div', {}, h('dt', {}, `${C.TIERS[me.div]} table`), h('dd', {}, `${nth(place)} of 8`, place !== was.place && h('span', { class: place < was.place ? 'plus' : 'minus' }, place < was.place ? ` up from ${nth(was.place)}` : ` down from ${nth(was.place)}`))) : was.day.kind === 'cup' && h('div', {}, h('dt', {}, 'Cup'), h('dd', {}, was.day.label === 'Cup final' ? (won ? 'You won the Cup' : 'Runners-up') : won ? 'You go through' : 'You are out')), h('div', {}, h('dt', {}, 'Money today, after wages'), h('dd', { class: gain >= 0 ? 'plus' : 'minus' }, `${gain >= 0 ? '+' : '−'}${money(Math.abs(gain))}`)), newSeason && h('div', {}, h('dt', {}, 'Season over'), h('dd', { class: me.div > was.tier ? 'minus' : me.div < was.tier ? 'plus' : '' }, me.div === was.tier ? `You stay in ${C.TIERS[me.div]}` : `You ${me.div < was.tier ? 'go up' : 'go down'} to ${C.TIERS[me.div]}`)), next && h('div', {}, h('dt', {}, 'Next'), h('dd', {}, g ? `${C.foe(c, g).name}` : rest ? 'A training day' : ''))))),
-    h('footer', {}, btn('Continue', () => x.show('Office'), { class: 'go' })));
+      h('section', { class: 'card' }, h('h3', {}, 'What it means'), h('dl', { class: 'facts' }, facts.map(([k, v, cls]) => h('div', {}, h('dt', {}, k), h('dd', { class: cls }, v)))))),
+    h('footer', {}, btn('Continue', () => x.show(back), { class: 'go' })));
 }

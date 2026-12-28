@@ -1,4 +1,5 @@
 // Built-in arenas. Rooms are carved out of solid walls before cover is added.
+import { hypot } from './exact.ts';
 import dust2 from './arenas/dust2.json' with { type: 'json' };
 import inferno from './arenas/inferno.json' with { type: 'json' };
 import nuke from './arenas/nuke.json' with { type: 'json' };
@@ -152,9 +153,9 @@ const NONE: number[] = [];
 export const siteFloor = (a: ArenaDef, s: Site) => +!!a.low?.includes(s);
 export const inSite = (a: Arena, s: Site, q: Pt) => { const [x, y, w, h] = a.sites[s]; return q.x >= x && q.y >= y && q.x < x + w && q.y < y + h && ((q.z ?? 0) === siteFloor(a, s) || joined(a, q, siteFloor(a, s))); };
 /** Distance across the map, whichever floor. */
-export const flat = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
+export const flat = (a: Pt, b: Pt) => hypot(a.x - b.x, a.y - b.y);
 /** Distance between two places. A floor in between counts as six cells, so nothing on the other floor is ever within reach. */
-export const dist = (a: Pt, b: Pt) => { const d = Math.hypot(a.x - b.x, a.y - b.y); return (a.z ?? 0) === (b.z ?? 0) ? d : d + 6; };
+export const dist = (a: Pt, b: Pt) => { const d = hypot(a.x - b.x, a.y - b.y); return (a.z ?? 0) === (b.z ?? 0) ? d : d + 6; };
 /** The centre of a cell. Only maps with two floors say which one. */
 const centre = (a: Arena, i: number): Pt => { const n = a.w * a.h, k = i % n, q: Pt = { x: (k % a.w) + 0.5, y: Math.floor(k / a.w) + 0.5 }; if (a.floors > 1) q.z = Math.floor(i / n); return q; };
 
@@ -164,10 +165,11 @@ export function snap(a: Arena, q: Pt): Pt {
   if (a.open[i]) return centre(a, i);
   const key = `${a.id}:${Math.round(q.x * 2)}:${Math.round(q.y * 2)}:${z}`, known = snaps.get(key);
   if (known) return { ...known };
-  let best: Pt = a.atk, bd = Infinity;
+  // Worked out from the rounded place that it is remembered by. Otherwise it would depend on who asked first, in whichever match.
+  const px = Math.round(q.x * 2) / 2, py = Math.round(q.y * 2) / 2; let best: Pt = a.atk, bd = Infinity;
   for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) {
     const c = z * a.w * a.h + y * a.w + x; if (!a.open[c]) continue;
-    const d = (x + 0.5 - q.x) ** 2 + (y + 0.5 - q.y) ** 2;
+    const dx = x + 0.5 - px, dy = y + 0.5 - py, d = dx * dx + dy * dy;
     if (d < bd) { bd = d; best = centre(a, c); }
   }
   snaps.set(key, best);
@@ -245,7 +247,7 @@ export function slide(a: Arena, from: Pt, x: number, y: number, r = 0.3): Pt {
   if (shut(-1, 0)) x = Math.max(x, cx + r); if (shut(1, 0)) x = Math.min(x, cx + 1 - r);
   if (shut(0, -1)) y = Math.max(y, cy + r); if (shut(0, 1)) y = Math.min(y, cy + 1 - r);
   for (const i of [0, 1]) for (const j of [0, 1]) if (shut(i * 2 - 1, j * 2 - 1)) {
-    const dx = x - cx - i, dy = y - cy - j, d = Math.hypot(dx, dy);
+    const dx = x - cx - i, dy = y - cy - j, d = hypot(dx, dy);
     if (d < r && d > 0) { x = cx + i + (dx / d) * r; y = cy + j + (dy / d) * r; }
   }
   return { x, y };

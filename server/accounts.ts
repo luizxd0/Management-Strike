@@ -1,29 +1,19 @@
 // Accounts, sign-ins and careers. The first account is the owner: an admin nobody can demote or block.
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
-import { entry, type Entry } from '../src/engine/ranking.ts';
+import { same } from '../src/engine/share.ts';
 import { line, Refused, type Db } from './db.ts';
 
 export interface User { id: string; name: string; admin: boolean }
 export interface Player { id: string; name: string; role: 'player' | 'admin' | 'owner'; blocked: boolean; made: number; seen: number; team: string; maps: number }
 const DAY = 86400e3, STAY = 30 * DAY, WEAK = new Set(['password', 'password1', '123456', '1234567', '12345678', '123456789', '1234567890', '012345', '654321', '123123', '121212', '112233', '123321', 'abc123', 'qwerty', 'qwertyui', 'qwerty123', 'iloveyou', 'senha123', 'counterstrike']);
 const sha = (s: string) => createHash('sha256').update(s).digest('hex'), random = (n: number) => randomBytes(n).toString('base64url');
-/** The same name written another way: "José", "jose" and "JOSE" are one player. */
-const same = (name: string) => name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
-
 // Passwords are never kept, only a slow one-way hash with its own salt.
 const COST = 15, SIZE = 8, TIMES = 3;
 const derive = (word: string, salt: Buffer, [n, r, p]: number[]) => new Promise<Buffer>((ok, no) => scrypt(word.normalize('NFKC'), salt, 32, { N: 2 ** n, r, p, maxmem: 64 * 2 ** 20 }, (e, k) => (e ? no(e) : ok(k))));
 async function hashed(word: string) { const salt = randomBytes(16); return ['scrypt', COST, SIZE, TIMES, salt.toString('base64'), (await derive(word, salt, [COST, SIZE, TIMES])).toString('base64')].join('$'); }
 async function fits(word: string, kept: string) { const [, n, r, p, salt, key] = kept.split('$'); return timingSafeEqual(await derive(word, Buffer.from(salt, 'base64'), [+n, +r, +p]), Buffer.from(key, 'base64')); }
 const NOBODY = await hashed(random(12));
-
-/** What the ranking shows of a career. It comes from someone's browser and goes to everyone, so every value is checked. */
-function ranked(c: any): Entry {
-  const { team: t, players } = entry(c, c.teams[c.me]), n = (v: number) => { if (!Number.isFinite(v)) throw 0; return Math.max(-1e9, Math.min(1e9, v)); }, code = (v: unknown) => (typeof v === 'string' && /^[A-Z]{3}$/.test(v) ? v : ''); if (!/^#[0-9a-f]{6}$/i.test(t.color) || !players.length || players.length > 8) throw 0;
-  return { team: { id: n(t.id), name: line(t.name, 22), tag: line(t.tag, 4), color: t.color, country: code(t.country) || null, tier: n(t.tier), season: n(t.season), won: n(t.won), lost: n(t.lost), diff: n(t.diff), titles: n(t.titles), cups: n(t.cups), strength: n(t.strength), fans: n(t.fans) },
-    players: players.map((p) => ({ id: n(p.id), nick: line(p.nick, 14), name: line(p.name, 30), country: code(p.country), age: n(p.age), role: line(p.role, 12), overall: n(p.overall), matches: n(p.matches), kills: n(p.kills), deaths: n(p.deaths) })) };
-}
 
 export function accountStore(db: Db) {
   const get = (sql: string, ...v: (string | number)[]) => db.prepare(sql).get(...v) as Record<string, any> | undefined, run = (sql: string, ...v: (string | number | Buffer)[]) => db.prepare(sql).run(...v);
@@ -61,18 +51,16 @@ export function accountStore(db: Db) {
     career(id: string) { const r = get('SELECT * FROM careers WHERE user = ?', id); return r ? { rev: r.rev as number, mark: r.mark as string, at: r.at as number, career: gunzipSync(r.data).toString('utf8') } : { rev: 0, mark: '', at: 0, career: null }; },
     /** Saves a career that was packed with gzip. `rev` is the version it was made from: when the account has moved on since, nothing is overwritten. `mark` tells who wrote it, so a browser knows its own work again. */
     keep(id: string, rev: number, mark: string, data: Buffer) {
-      let c: any, row: Entry;
+      let c: any;
       try { c = JSON.parse(gunzipSync(data, { maxOutputLength: 8e6 }).toString('utf8')); } catch (e) { throw (e as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE' ? new Refused('That career is too big.', 413) : new Refused('That is not a career.'); }
       if (c?.v === 1) throw new Refused('Everyone has started afresh. Reload the page to create your new squad.');
-      try { if (c.v !== 2) throw 0; row = ranked(c); } catch { throw new Refused('That is not a career.'); }
+      if (c?.v !== 2 || !Array.isArray(c.teams) || typeof c.teams[c.me]?.name !== 'string') throw new Refused('That is not a career.');
       if ((get('SELECT rev FROM careers WHERE user = ?', id)?.rev ?? 0) !== rev) throw new Refused('This career was changed somewhere else.', 409);
-      run('INSERT INTO careers (user, rev, mark, team, at, data, ranked) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (user) DO UPDATE SET rev = excluded.rev, mark = excluded.mark, team = excluded.team, at = excluded.at, data = excluded.data, ranked = excluded.ranked', id, rev + 1, mark, row.team.name, Date.now(), data, JSON.stringify(row)); return { rev: rev + 1 };
+      run('INSERT INTO careers (user, rev, mark, team, at, data) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user) DO UPDATE SET rev = excluded.rev, mark = excluded.mark, team = excluded.team, at = excluded.at, data = excluded.data', id, rev + 1, mark, line(c.teams[c.me].name, 22), Date.now(), data); return { rev: rev + 1 };
     },
 
-    /** The squads of everyone who plays, for the ranking: up to 500, those who played last first. */
-    ranking: (): Entry[] => db.prepare('SELECT u.name, c.ranked FROM careers c JOIN users u ON u.id = c.user WHERE c.ranked IS NOT NULL AND u.blocked = 0 ORDER BY c.at DESC LIMIT 500').all().map((r) => ({ ...JSON.parse(r.ranked as string), by: r.name })),
     players(find: unknown, from: unknown): { players: Player[]; total: number } {
-      const q = `%${same(line(find, 30)).replace(/[\\%_]/g, '\\$&')}%`, rows = db.prepare(`SELECT u.id, u.name, u.role, u.blocked, u.made, u.seen, coalesce(c.team, '') team, (SELECT count(*) FROM maps m WHERE m.user = u.id) maps FROM users u LEFT JOIN careers c ON c.user = u.id WHERE u.same LIKE ? ESCAPE '\\' ORDER BY u.made LIMIT 50 OFFSET ?`).all(q, Math.max(0, Math.floor(Number(from)) || 0));
+      const q = `%${same(line(find, 30)).replace(/[\\%_]/g, '\\$&')}%`, rows = db.prepare(`SELECT u.id, u.name, u.role, u.blocked, u.made, u.seen, coalesce(c.name, '') team, (SELECT count(*) FROM maps m WHERE m.user = u.id) maps FROM users u LEFT JOIN clubs c ON c.user = u.id WHERE u.same LIKE ? ESCAPE '\\' ORDER BY u.made LIMIT 50 OFFSET ?`).all(q, Math.max(0, Math.floor(Number(from)) || 0));
       return { players: rows.map((r) => ({ ...r, blocked: !!r.blocked })) as unknown as Player[], total: Number(get(`SELECT count(*) n FROM users WHERE same LIKE ? ESCAPE '\\'`, q)!.n) };
     },
     /** Makes someone an admin, or blocks them. The first account stays as it is, and nobody changes themselves. */

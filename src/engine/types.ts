@@ -11,11 +11,12 @@ export const ROLES = ['Entry', 'AWP', 'Support', 'Lurker', 'Captain'] as const;
 export type Role = (typeof ROLES)[number];
 
 export interface Player {
-  id: number; nick: string; name: string; country: string; age: number; role: Role;
+  id: number; nick: string; name: string; country: string; role: Role;
   stats: Record<Stat, number>; potential: number; focus: Stat;
   kills: number; deaths: number; matches: number;
+  /** Which face they have, when it is not the one that goes with their number. */ face?: number;
 }
-export const overall = ({ stats: s }: Player) =>
+export const overall = ({ stats: s }: Pick<Player, 'stats'>) =>
   s.aim * 0.28 + s.reflex * 0.2 + s.strategy * 0.18 + s.teamplay * 0.16 + s.nerve * 0.1 + s.utility * 0.08;
 
 export type Tempo = 'fast' | 'normal' | 'slow';

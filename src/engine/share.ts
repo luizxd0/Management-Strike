@@ -25,3 +25,5 @@ export function mark(d: ArenaDef): string {
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (b >>> 0).toString(16).padStart(8, '0') + (a >>> 0).toString(16).padStart(8, '0');
 }
+/** The same name written another way: "José", "jose" and "JOSE" are one. */
+export const same = (name: string) => name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();

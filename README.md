@@ -6,8 +6,10 @@ Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke and 
 
 ## What is in it
 
-- **Your squad:** a new manager names a squad and its first five players, all 15 years old, and picks their countries.
-- **Career:** 48 teams in six tiers, from the beginners of the Neighborhood to Tier S, a cup, transfers, training, wages and sponsors.
+- **Your squad:** a new manager names a squad and its first six players, and picks their countries. No two players share a nickname or a full name.
+- **Matches between managers:** play anyone's squad at any time, also when they are offline. The game server plays the match with the tactics both have saved, both can watch it, and it moves ratings, money and training. A few matches a day count.
+- **Market:** managers sell players to each other, and once a week each can bring in a new one.
+- **Practice:** a league of 47 computer teams in six tiers, with a cup. It has a rating of its own and brings no money and no training.
 - **Live matches:** a 2D simulation seen from above, with line of sight, sound, recoil, reloading, dropped weapons, smokes, flashes, fire and a bomb.
 - **Economy:** weapon prices, kill rewards, loss bonuses, armour and defuse kits.
 - **Tactics editor:** draw routes, holding spots and grenades for the Terrorist and Counter-Terrorist sides and for eco rounds, then test them live.
@@ -15,7 +17,7 @@ Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke and 
 - **Four built-in maps**, each measured to be fair to both sides, and a **map editor** to build your own: up to three floors joined by stairs, high ground with ramps and ways underneath it, walls that players can walk under, boxes that players jump onto to get up, edges they can jump down from, windows they can climb through, materials for floors and walls, doors and windows, about 40 objects of any size, and a picture to trace. Closed doors stay shut until a player pushes them open. It can also check whether a map is fair.
 - **Accounts.** Admins can make others admin, give a new password to someone who forgot theirs, and block players.
 - **Published maps:** players publish the maps they build, and an admin accepts or rejects each one. Accepted maps are played in everyone's matches, either with their maker's name on them or as official maps, which look just like the built-in ones. All others stay with their maker, for training. Admins also switch maps on and off.
-- **Ranking:** the best teams and players of your league, and of all managers.
+- **Ranking:** the best squads and players of all managers, and of your practice league.
 - **Statistics:** numbers for every plan, practice runs, and a full report after each match.
 
 Players have an account with a name and a password. Careers, maps and accounts are kept in the game's database, so you can go on with your career on any device.
@@ -70,7 +72,10 @@ For the existing server with the three published versions of Dust2, Inferno and 
 | Path | What it does |
 | --- | --- |
 | `src/engine/match.ts` | The match simulation |
-| `src/engine/career.ts` | Seasons, money, training, transfers and saves |
+| `src/engine/career.ts` | Tactics, practice league, player values and saves |
+| `src/engine/club.ts` | Rules between managers: pay, ratings, limits and prices |
+| `src/engine/versus.ts` | Matches between managers, and playing them again |
+| `server/clubs.ts`, `server/referee.ts` | Squads, matches and the market on the game server |
 | `src/engine/ranking.ts` | Ranking of teams and players |
 | `src/engine/auto.ts` | Auto tactics: ratings, scouting and picking |
 | `src/engine/gear.ts` | Weapons, prices and round money |
@@ -80,4 +85,4 @@ For the existing server with the three published versions of Dust2, Inferno and 
 | `serve.mjs`, `server/api.ts` | The game server, and what it answers |
 | `server/db.ts`, `server/accounts.ts`, `server/maps.ts` | The database, accounts and careers, and published maps |
 | `src/net.ts`, `src/cloud.ts`, `src/community.ts`, `src/engine/share.ts` | Talking to the server, saving careers, and publishing maps |
-| `src/main.ts`, `src/account.ts`, `src/admin.ts`, `src/tactics.ts`, `src/mappage.ts`, `src/mapeditor.ts`, `src/market.ts`, `src/ranking.ts` | Screens |
+| `src/main.ts`, `src/account.ts`, `src/admin.ts`, `src/tactics.ts`, `src/mappage.ts`, `src/mapeditor.ts`, `src/market.ts`, `src/ranking.ts`, `src/rivals.ts` | Screens |

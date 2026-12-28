@@ -4,6 +4,7 @@ import { gzipSync } from 'node:zlib';
 import { accountStore, type User } from './accounts.ts';
 import { copyOfToday, openDb, Refused } from './db.ts';
 import { mapStore } from './maps.ts';
+import { clubStore } from './clubs.ts';
 
 const COOKIE = 'management_strike', MONTH = 30 * 86400, SMALL = 10e3, MAP = 400e3, CAREER = 2e6;
 /** Slows down guessing and mass sign-ups. A try counts from the moment it starts, and is taken back if it was fine. */
@@ -13,7 +14,7 @@ function limiter(most: number, minutes: number) {
 }
 
 export function gameApi(dir: string, { signUps = 10 } = {}) {
-  const db = openDb(dir), people = accountStore(db), maps = mapStore(db), copy = () => void copyOfToday(db, dir).catch((e) => console.error('No backup today:', e.message)), daily = setInterval(copy, 3600e3).unref(); copy();
+  const db = openDb(dir), people = accountStore(db), maps = mapStore(db), clubs = clubStore(db, maps.shared), copy = () => void copyOfToday(db, dir).catch((e) => console.error('No backup today:', e.message)), daily = setInterval(copy, 3600e3).unref(); copy();
   const wrongHere = limiter(10, 5), wrongName = limiter(30, 5), joined = limiter(signUps, 60);
   // Behind a web server on this computer, that one says who is really asking.
   const from = (req: IncomingMessage) => { const a = req.socket.remoteAddress ?? ''; return (/^(::1|(::ffff:)?127\.)/.test(a) && String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim()) || a; };
@@ -41,7 +42,19 @@ export function gameApi(dir: string, { signUps = 10 } = {}) {
       case 'POST account/password': { const q = await json(req); await guess(me.id, () => people.change(me.id, q.old, q.password, token), 'Your old password is wrong.'); return; }
       case 'GET career': return people.career(me.id);
       case 'POST career': return people.keep(me.id, Number(url.searchParams.get('rev')), (url.searchParams.get('mark') ?? '').slice(0, 40), await raw(req, 'application/gzip', CAREER));
-      case 'GET ranking': return people.ranking();
+      case 'GET club': return { club: clubs.view(me.id) };
+      case 'GET club/ideas': return clubs.ideas();
+      case 'POST club': return clubs.create(me.id, await json(req));
+      case 'POST club/orders': return clubs.orders(me.id, await json(req));
+      case 'GET club/rivals': return clubs.rivals(me.id);
+      case 'POST club/challenge': { const q = await json(req); return clubs.challenge(me.id, q.id, q.ban); }
+      case 'GET club/match': return clubs.match(me.id, url.searchParams.get('id'));
+      case 'POST club/release': return clubs.release(me.id, (await json(req)).id);
+      case 'POST club/rookie': return clubs.rookie(me.id, await json(req));
+      case 'GET market': return clubs.market(me.id);
+      case 'POST market/offer': { const q = await json(req); return clubs.offer(me.id, q.id, q.price ?? null); }
+      case 'POST market/buy': { const q = await json(req); return clubs.buy(me.id, q.id, q.price); }
+      case 'GET ranking': return clubs.ranking();
       case 'GET maps': return { ...maps.shared(), mine: maps.mine(me.id), ...(me.admin && { waiting: maps.waiting() }) };
       case 'POST maps/publish': return maps.publish(me.id, await json(req, MAP));
       case 'POST maps/withdraw': return maps.withdraw(me.id, (await json(req)).key);

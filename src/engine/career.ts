@@ -1,15 +1,17 @@
-// Everything between matches: the fictional world, seasons, money, training and transfers.
+// Your side of the game: tactics and maps, and the practice league against computer teams. Squads, money and matches between managers are kept by the game server.
 import { ARENA, ARENAS, isArenaDef, pool, problems, snap, type ArenaDef, type Lane, type Pt } from './maps.ts';
-import { mark, type Shared, type SharedMap } from './share.ts';
+import { mark, same, type Shared, type SharedMap } from './share.ts';
 import { PRESETS, ROLES, STATS, overall, posts, rngFrom, useMaps, type Player, type Rng, type Spots, type Stat, type Tactic } from './types.ts';
 import { AUTO, autoPick, lean, learn, rating, scout, type Form, type Notes } from './auto.ts';
 import { changed, empty, tally, valid, type PlanStats } from './stats.ts';
 import { Match, type Buying, type Side } from './match.ts';
+import { chance, swing, type Club } from './club.ts';
 
-export interface Team { id: number; name: string; tag: string; color: string; div: number; ids: number[]; money: number; fans: number; maps: Record<string, number>; won: number; lost: number; diff: number; cups: number; titles: number }
+export { SQUAD_MAX, SQUAD_MIN } from './club.ts';
+
+export interface Team { id: number; name: string; tag: string; color: string; div: number; ids: number[]; maps: Record<string, number>; won: number; lost: number; diff: number; cups: number; titles: number }
 export interface Fixture { a: number; b: number; score?: [number, number]; map?: string }
 export interface Day { kind: 'league' | 'cup'; label: string; games: Fixture[]; done: boolean }
-export interface Offer { player: number; team: number; fee: number }
 export interface News { day: string; text: string }
 /** A map of your own. Once published, `key` proves it is yours, and `pub` is its number on the game server. */
 export type OwnMap = ArenaDef & { key?: string; pub?: number };
@@ -17,8 +19,8 @@ export type OwnMap = ArenaDef & { key?: string; pub?: number };
 export interface Rookie { nick: string; name: string; country: string }
 export interface Career {
   /** Goes up when everyone starts afresh. Older careers cannot be opened any more. */
-  v: 2; rng: { s: number }; season: number; day: number; days: Day[]; teams: Team[]; players: Record<number, Player>; free: number[]; me: number;
-  tactics: Tactic[]; plan: Record<string, { atk: string; def: string; ecoAtk?: string; ecoDef?: string }>; listed: number[]; offers: Offer[]; news: News[]; practice: string; buying: Buying; nextId: number;
+  v: 2; rng: { s: number }; season: number; day: number; days: Day[]; teams: Team[]; players: Record<number, Player>; me: number;
+  tactics: Tactic[]; plan: Record<string, { atk: string; def: string; ecoAtk?: string; ecoDef?: string }>; news: News[]; practice: string; buying: Buying; nextId: number;
   /** The maps you made. They are for training, until an admin accepts them. */
   custom: OwnMap[];
   /** Spots you picked for holding A, the middle and B on each map. */
@@ -29,6 +31,8 @@ export interface Career {
   stats: Record<string, PlanStats>; trials: Record<string, PlanStats>;
   /** What you have seen of each opponent, by team and map. */
   notes: Record<string, Notes>;
+  /** Your rating against computer teams. */
+  rating?: number;
   /** Set once the computer teams have home countries. */
   homes?: boolean;
 }
@@ -37,12 +41,10 @@ export const TIERS = ['Tier S', 'Tier 1', 'Tier 2', 'Tier 3', 'Tier 4', 'Neighbo
 const LAST = TIERS.length - 1;
 /** A tier's name inside a sentence. */
 const inTier = (i: number) => (i === LAST ? `the ${TIERS[i]}` : TIERS[i]);
-export const SQUAD_MAX = 8, SQUAD_MIN = 5;
-const SPONSOR = [13000, 8000, 4800, 2900, 1800, 1200], WIN = [6000, 3400, 2000, 1200, 700, 450], PRIZE = [120000, 60000, 32000, 16000, 8000, 5000];
-/** How strong, rich and well known teams in each tier are when a career begins. */
-const LEVEL = [78, 69, 60, 52, 44, 36], MONEY = [500000, 220000, 110000, 60000, 30000, 12000], FANS = [70000, 26000, 9000, 3000, 900, 250];
-/** The best overall rating that will consider joining a team in each tier. */
-export const REACH = [99, 82, 74, 66, 58, 50];
+/** How strong teams in each tier are. */
+const LEVEL = [78, 69, 60, 52, 44, 36];
+/** How good the players of a new squad are. Everyone starts at the same level. */
+export const ROOKIE_LEVEL = LEVEL[LAST] - 1;
 
 // --- The fictional world -------------------------------------------------------
 const TEAMS = ['Northlight', 'Iron Herons', 'Night Ferry', 'Quartz Union', 'Low Orbit', 'Kilnworks', 'Tramline', 'Cobalt Yard', 'Halfmoon Club', 'Rookery', 'Parallel Nine', 'Monsoon Dept', 'Static Bloom', 'Undertow', 'Polar Shift', 'Dust Choir', 'Lucky Sparrow', 'Cinder Row', 'Tin Rocket', 'Violet Hour', 'Concrete Swans', 'Hexline', 'Bad Weather', 'Second Wind', 'Paper Lanterns', 'Granite Post', 'Slow Thunder', 'Copper Kites', 'Blue Hour Five', 'Loose Gravel', 'Winter Garden', 'Plain Sight', 'Harbour Nine', 'Glass Anchor', 'Third Rail Club', 'Orchard Lane', 'Silver Moth', 'Long Weekend', 'Border Collies', 'Night Market'];
@@ -52,14 +54,21 @@ const COLORS = ['#c2412d', '#1f5fa8', '#2d7a4b', '#8a4fa3', '#c77d0a', '#0f7f86'
 const HEAD = ['vel', 'tor', 'kri', 'nax', 'ozu', 'bre', 'fen', 'quil', 'dra', 'mox', 'hal', 'jin', 'rus', 'sko', 'wex', 'yor', 'zem', 'lud', 'pav', 'gri', 'cal', 'nim', 'ash', 'ter', 'vok', 'lin', 'sab', 'dew', 'orr', 'pel'];
 const TAIL = ['k', 'dor', 'mi', 'tzo', 'vyn', 'lo', 'rek', 'sha', 'bit', 'nne', 'ox', 'ary', 'us', 'elle'];
 const PEOPLE: Record<string, [string[], string[]]> = {
-  BRA: [['Caio', 'Davi', 'Renan', 'Igor', 'Tales'], ['Moura', 'Prado', 'Teles', 'Bastos', 'Queiroz']], PRT: [['Rui', 'Duarte', 'Nuno', 'Vasco'], ['Leitao', 'Faria', 'Seabra', 'Pinhal']],
-  DNK: [['Mads', 'Emil', 'Aksel', 'Jeppe'], ['Holt', 'Brandt', 'Friis', 'Skov']], POL: [['Marek', 'Olek', 'Tomek', 'Witold'], ['Zawada', 'Lis', 'Gorski', 'Wrona']],
-  FRA: [['Theo', 'Remy', 'Bastien', 'Loic'], ['Garnier', 'Vasseur', 'Colin', 'Maret']], TUR: [['Emre', 'Kaan', 'Deniz', 'Baris'], ['Aydin', 'Koc', 'Tekin', 'Uslu']],
-  FIN: [['Eero', 'Niko', 'Onni', 'Veeti'], ['Salo', 'Laine', 'Harju', 'Koivu']], KOR: [['Minho', 'Jisung', 'Taeyang', 'Dohyun'], ['Baek', 'Seo', 'Noh', 'Ryu']],
-  ARG: [['Bruno', 'Lautaro', 'Ciro', 'Joaquin'], ['Sosa', 'Ledesma', 'Vera', 'Quiroga']], CAN: [['Owen', 'Miles', 'Jude', 'Reid'], ['Tremblay', 'Walsh', 'Kerr', 'Doyle']],
-  SWE: [['Axel', 'Nils', 'Viggo', 'Sixten'], ['Ekberg', 'Norrby', 'Sand', 'Hallin']], DEU: [['Jonas', 'Felix', 'Till', 'Moritz'], ['Kessler', 'Vogt', 'Reimann', 'Brandner']],
-  ESP: [['Iker', 'Pablo', 'Unai', 'Alvaro'], ['Rivas', 'Lozano', 'Cano', 'Soler']], USA: [['Mason', 'Cole', 'Wyatt', 'Tyler'], ['Harlan', 'Brooks', 'Whitlow', 'Pruitt']],
-  UKR: [['Taras', 'Bohdan', 'Danylo', 'Orest'], ['Koval', 'Melnyk', 'Bondar', 'Hrytsenko']],
+  BRA: [['Caio', 'Davi', 'Renan', 'Igor', 'Tales', 'Breno', 'Otavio', 'Murilo', 'Heitor', 'Ivan'], ['Moura', 'Prado', 'Teles', 'Bastos', 'Queiroz', 'Nogueira', 'Peixoto', 'Siqueira', 'Barreto', 'Furtado']],
+  PRT: [['Rui', 'Duarte', 'Nuno', 'Vasco', 'Tiago', 'Goncalo', 'Afonso', 'Martim', 'Filipe', 'Xavier'], ['Leitao', 'Faria', 'Seabra', 'Pinhal', 'Moreira', 'Valente', 'Carvalho', 'Brito', 'Lopes', 'Matos']],
+  DNK: [['Mads', 'Emil', 'Aksel', 'Jeppe', 'Rasmus', 'Soren', 'Villads', 'Magnus', 'Kasper', 'Oskar'], ['Holt', 'Brandt', 'Friis', 'Skov', 'Lund', 'Krogh', 'Dahl', 'Bech', 'Juhl', 'Vester']],
+  POL: [['Marek', 'Olek', 'Tomek', 'Witold', 'Kacper', 'Borys', 'Szymon', 'Jacek', 'Patryk', 'Igor'], ['Zawada', 'Lis', 'Gorski', 'Wrona', 'Sikora', 'Bielski', 'Kania', 'Dudek', 'Malec', 'Sowa']],
+  FRA: [['Theo', 'Remy', 'Bastien', 'Loic', 'Hugo', 'Mathis', 'Quentin', 'Adrien', 'Lucien', 'Yann'], ['Garnier', 'Vasseur', 'Colin', 'Maret', 'Fabre', 'Lemoine', 'Perrin', 'Roche', 'Tissot', 'Blanc']],
+  TUR: [['Emre', 'Kaan', 'Deniz', 'Baris', 'Mert', 'Onur', 'Tolga', 'Cem', 'Arda', 'Volkan'], ['Aydin', 'Koc', 'Tekin', 'Uslu', 'Demir', 'Sahin', 'Polat', 'Erdem', 'Kurt', 'Yalcin']],
+  FIN: [['Eero', 'Niko', 'Onni', 'Veeti', 'Aleksi', 'Joona', 'Lauri', 'Mikko', 'Sampo', 'Tuomas'], ['Salo', 'Laine', 'Harju', 'Koivu', 'Niemi', 'Ranta', 'Lehto', 'Heino', 'Virta', 'Aalto']],
+  KOR: [['Minho', 'Jisung', 'Taeyang', 'Dohyun', 'Seojun', 'Hajun', 'Woojin', 'Junseo', 'Siwoo', 'Kyungmin'], ['Baek', 'Seo', 'Noh', 'Ryu', 'Kwon', 'Jang', 'Hwang', 'Shin', 'Moon', 'Han']],
+  ARG: [['Bruno', 'Lautaro', 'Ciro', 'Joaquin', 'Facundo', 'Thiago', 'Nahuel', 'Ramiro', 'Gaston', 'Ezequiel'], ['Sosa', 'Ledesma', 'Vera', 'Quiroga', 'Acosta', 'Godoy', 'Medina', 'Ferreyra', 'Roldan', 'Bustos']],
+  CAN: [['Owen', 'Miles', 'Jude', 'Reid', 'Liam', 'Nolan', 'Everett', 'Carter', 'Logan', 'Spencer'], ['Tremblay', 'Walsh', 'Kerr', 'Doyle', 'Fraser', 'Beaulieu', 'Sinclair', 'Murray', 'Gagnon', 'Hayes']],
+  SWE: [['Axel', 'Nils', 'Viggo', 'Sixten', 'Elias', 'Albin', 'Ludvig', 'Hampus', 'Melker', 'Arvid'], ['Ekberg', 'Norrby', 'Sand', 'Hallin', 'Lindqvist', 'Berglund', 'Sjostrom', 'Wallin', 'Nyberg', 'Holm']],
+  DEU: [['Jonas', 'Felix', 'Till', 'Moritz', 'Lukas', 'Fabian', 'Niklas', 'Henrik', 'Tobias', 'Emil'], ['Kessler', 'Vogt', 'Reimann', 'Brandner', 'Lorenz', 'Seidel', 'Kraft', 'Winkler', 'Haas', 'Arnold']],
+  ESP: [['Iker', 'Pablo', 'Unai', 'Alvaro', 'Hector', 'Marcos', 'Adrian', 'Gonzalo', 'Raul', 'Izan'], ['Rivas', 'Lozano', 'Cano', 'Soler', 'Navarro', 'Pascual', 'Ibanez', 'Crespo', 'Vidal', 'Mora']],
+  USA: [['Mason', 'Cole', 'Wyatt', 'Tyler', 'Austin', 'Dylan', 'Hunter', 'Jared', 'Travis', 'Blake'], ['Harlan', 'Brooks', 'Whitlow', 'Pruitt', 'Coleman', 'Bennett', 'Sutton', 'Hale', 'Mercer', 'Lawson']],
+  UKR: [['Taras', 'Bohdan', 'Danylo', 'Orest', 'Maksym', 'Ostap', 'Nazar', 'Andriy', 'Yarema', 'Pavlo'], ['Koval', 'Melnyk', 'Bondar', 'Hrytsenko', 'Shevchuk', 'Tkachuk', 'Lysenko', 'Savchuk', 'Moroz', 'Kravets']],
 };
 export const COUNTRIES = Object.keys(PEOPLE);
 /** How many of a starting five must share a country for the team to count as from there. */
@@ -70,26 +79,39 @@ const bell = (r: Rng) => (r() + r() + r() - 1.5) / 1.5;
 export const clock = (c: Career) => `Season ${c.season}, day ${Math.min(c.day + 1, c.days.length)}`;
 const say = (c: Career, text: string) => { c.news.unshift({ day: clock(c), text }); c.news.length = Math.min(c.news.length, 60); };
 
-/** How old the five players of a new squad are. */
-export const ROOKIE = 15;
-/** Five players to start from, for someone who does not want to make up every name. */
-export function rookies(seed: number): Rookie[] {
+const someNick = (r: Rng, long = false) => pick(r, HEAD) + (long ? pick(r, HEAD) : '') + pick(r, TAIL);
+const someName = (r: Rng, country: string, long = false) => { const [first, last] = PEOPLE[country] ?? PEOPLE.USA; return `${pick(r, first)} ${pick(r, last)}${long ? ` ${pick(r, last)}` : ''}`; };
+/** Draws until something is free. When that takes long, it draws longer names. */
+const free = (draw: (long: boolean) => string, taken: (v: string) => boolean) => { for (let i = 0; ; i++) { const v = draw(i > 60); if (!taken(v) || i > 5000) return v; } };
+/** Five players to start from, for someone who does not want to make up every name. `taken` tells which names belong to somebody else. */
+export function rookies(seed: number, taken: (what: 'nick' | 'name', v: string) => boolean = () => false, n = 5): Rookie[] {
   const r = rngFrom({ s: seed | 0 }), five: Rookie[] = [];
-  while (five.length < 5) { const country = pick(r, COUNTRIES), [first, last] = PEOPLE[country], q = { nick: pick(r, HEAD) + pick(r, TAIL), name: `${pick(r, first)} ${pick(r, last)}`, country }; if (five.every((o) => o.nick !== q.nick && o.name !== q.name)) five.push(q); }
+  while (five.length < n) { const country = pick(r, COUNTRIES); five.push({ nick: free((l) => someNick(r, l), (v) => five.some((q) => q.nick === v) || taken('nick', v)), name: free((l) => someName(r, country, l), (v) => five.some((q) => q.name === v) || taken('name', v)), country }); }
   return five;
 }
-function makePlayer(c: Career, r: Rng, level: number, role: Player['role'], from = '', own?: Rookie): Player {
-  const used = new Set(Object.values(c.players).map((p) => p.nick));
-  let nick = '';
-  do nick = pick(r, HEAD) + pick(r, TAIL); while (used.has(nick) && used.size < HEAD.length * TAIL.length);
-  if (used.has(nick)) nick += c.nextId;
-  const country = from || pick(r, COUNTRIES), [first, last] = PEOPLE[country], age = 17 + Math.floor(r() * 15);
+/** Everyone has a nickname and a full name of their own. Your squad keeps its names, and computer players get another one. */
+function tell(c: Career, r: Rng) {
+  const nicks = new Set<string>(), names = new Set<string>(), us = squad(c, mine(c)); for (const p of us) { nicks.add(same(p.nick)); names.add(same(p.name)); }
+  for (const p of Object.values(c.players)) {
+    if (us.includes(p)) continue;
+    if (nicks.has(same(p.nick))) p.nick = free((l) => someNick(r, l), (v) => nicks.has(v) || Object.values(c.players).some((q) => q.nick === v)); nicks.add(same(p.nick));
+    if (names.has(same(p.name))) p.name = free((l) => someName(r, p.country, l), (v) => names.has(same(v)) || Object.values(c.players).some((q) => q.name === v)); names.add(same(p.name));
+  }
+}
+/** A player's skills, around a level and shaped by their role. Players a manager made up have a lot to learn. Of the others, some have and most do not. */
+export function draw(r: Rng, level: number, role: Player['role'], who: Rookie, own: boolean): Omit<Player, 'id'> {
   const lean: Partial<Record<Stat, number>> = { Entry: { reflex: 6, strategy: -5 }, AWP: { aim: 6, teamplay: -4 }, Support: { utility: 9, teamplay: 5, aim: -5 }, Lurker: { nerve: 8, teamplay: -5 }, Captain: { strategy: 10, aim: -6 } }[role];
-  const stats = Object.fromEntries(STATS.map((s) => [s, clamp(Math.round(level + (lean[s] ?? 0) + bell(r) * 9), 15, 97)])) as Record<Stat, number>;
-  const p: Player = { id: c.nextId++, nick, name: `${pick(r, first)} ${pick(r, last)}`, country, age, role, stats, potential: 0, ...own, ...(own && { age: ROOKIE }), focus: 'aim', kills: 0, deaths: 0, matches: 0 };
-  p.potential = clamp(Math.round(overall(p) + Math.max(0, 27 - p.age) * (0.8 + r() * 2.2) + 2), 30, 97);
-  c.players[p.id] = p;
-  return p;
+  const stats = Object.fromEntries(STATS.map((s) => [s, clamp(Math.round(level + (lean[s] ?? 0) + bell(r) * 9), 15, 97)])) as Record<Stat, number>, p = { ...who, role, stats, potential: 0, focus: 'aim' as Stat, kills: 0, deaths: 0, matches: 0 };
+  p.potential = clamp(Math.round(overall(p) + (own ? 12 : Math.max(0, 10 - Math.floor(r() * 15))) * (0.8 + r() * 2.2) + 2), 30, 97); return p;
+}
+function makePlayer(c: Career, r: Rng, level: number, role: Player['role'], from = '', own?: Rookie): Player {
+  const others = Object.values(c.players), nick = free((l) => someNick(r, l), (v) => others.some((p) => p.nick.toLowerCase() === v)), country = from || pick(r, COUNTRIES), name = free((l) => someName(r, country, l), (v) => others.some((p) => p.name === v));
+  return (c.players[c.nextId] = { id: c.nextId++, ...draw(r, level, role, own ?? { nick, name, country }, !!own) });
+}
+/** Puts the squad the game server keeps for you into your career. */
+export function join(c: Career, k: Club) {
+  const me = mine(c); for (const i of me.ids) delete c.players[i]; for (const p of k.players) c.players[p.id] = p;
+  Object.assign(me, { name: k.name, tag: k.tag, color: k.color, ids: k.players.map((p) => p.id), maps: { ...me.maps, ...k.know } }); if (pool().some((a) => a.id === k.practice)) c.practice = k.practice; tell(c, rngFrom({ s: c.rng.s ^ 0x1b873593 }));
 }
 
 /** Most teams grow around one country. The rest are mixed. */
@@ -106,22 +128,18 @@ function settle(c: Career) {
 /** Your squad starts with the five players you made up, or with drawn ones. */
 export function newCareer(name: string, tag: string, color: string, seed: number, five = rookies(seed)): Career {
   useMaps([]);
-  const c: Career = { v: 2, homes: true, custom: [], holds: {}, stats: {}, trials: {}, form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length + BEGINNERS.length - 1, tactics: [], plan: {}, listed: [], offers: [], news: [], practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
-  const r = rngFrom(c.rng); [...TEAMS, ...BEGINNERS.slice(0, -1)].forEach((n, i) => found(c, r, n, Math.floor(i / 8))); found(c, r, name, LAST, { tag, color, five });
-  for (let i = 0; i < 45; i++) c.free.push(makePlayer(c, r, 32 + r() * 38, pick(r, ROLES)).id);
+  const c: Career = { v: 2, homes: true, custom: [], holds: {}, stats: {}, trials: {}, form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, me: TEAMS.length + BEGINNERS.length - 1, tactics: [], plan: {}, news: [], practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
+  const r = rngFrom(c.rng); [...TEAMS, ...BEGINNERS.slice(0, -1)].forEach((n, i) => found(c, r, n, Math.floor(i / 8))); found(c, r, name, LAST, { tag, color, five }); tell(c, r);
   for (const a of ARENAS) c.plan[a.id] = { atk: `${a.id}:Split A`, def: `${a.id}:Two, one, two` };
   schedule(c, r);
-  say(c, `${name} starts out in ${inTier(LAST)}. Finish in the top two to climb.`);
+  say(c, `${name} starts out in ${inTier(LAST)} of the practice league. Finish in the top two to climb.`);
   return c;
 }
 /** Founds a team and its five players. `own` is the tag, the colour and the players of your team. Every new squad starts at the same level. */
 function found(c: Career, r: Rng, n: string, div: number, own?: { tag: string; color: string; five: Rookie[] }) {
-  const i = c.teams.length, mine = !!own, base = mine ? LEVEL[div] - 1 : LEVEL[div] + bell(r) * 4;
-  const home = mine ? '' : homeOf(r), ids = ROLES.map((role, k) => (own ? makePlayer(c, r, base, role, '', own.five[k]) : makePlayer(c, r, base + bell(r) * 4, role, r() < 0.75 ? home : '')).id);
-  // Nobody else goes by a nickname you picked.
-  if (own) for (const p of Object.values(c.players)) if (!ids.includes(p.id) && own.five.some((q) => q.nick.toLowerCase() === p.nick)) p.nick += p.id;
-  c.teams.push({ id: i, name: n, tag: own ? own.tag : n.split(' ').map((w) => w[0]).join('').padEnd(3, n.slice(1).toUpperCase()).slice(0, 3).toUpperCase(), color: own ? own.color : COLORS[i % COLORS.length], div, ids,
-    money: mine ? 25000 : MONEY[div], fans: FANS[div], maps: Object.fromEntries(ARENAS.map((a) => [a.id, Math.round(35 + r() * 45)])), won: 0, lost: 0, diff: 0, cups: 0, titles: 0 });
+  const i = c.teams.length, base = own ? ROOKIE_LEVEL : LEVEL[div] + bell(r) * 4;
+  const home = own ? '' : homeOf(r), ids = ROLES.map((role, k) => (own ? makePlayer(c, r, base, role, '', own.five[k]) : makePlayer(c, r, base + bell(r) * 4, role, r() < 0.75 ? home : '')).id);
+  c.teams.push({ id: i, name: n, tag: own ? own.tag : n.split(' ').map((w) => w[0]).join('').padEnd(3, n.slice(1).toUpperCase()).slice(0, 3).toUpperCase(), color: own ? own.color : COLORS[i % COLORS.length], div, ids, maps: Object.fromEntries(ARENAS.map((a) => [a.id, Math.round(35 + r() * 45)])), won: 0, lost: 0, diff: 0, cups: 0, titles: 0 });
 }
 /** Careers from before the Neighborhood: eight new teams join below Tier 4, with their season so far already played. Your team stays where it is. */
 function grow(c: Career) {
@@ -245,7 +263,6 @@ function quick(c: Career, r: Rng, a: Team, b: Team): [number, number] {
   return s;
 }
 
-/** Records today's results and moves on. Pass the finished match if you played one. */
 /** Your five against themselves on one plan, for the tactics editor. */
 export function practice(c: Career, t: Tactic): Match {
   const five = () => structuredClone(squad(c, mine(c)).slice(0, 5)), r = rngFrom({ s: Math.floor(Math.random() * 1e9) });
@@ -280,7 +297,7 @@ export function forgetAll(c: Career) { c.form = {}; c.stats = {}; c.trials = {};
 export function* balance(map: string, matches: number): Generator<{ atk: number; rounds: number }> {
   let atk = 0, rounds = 0;
   for (let i = 0; i < matches; i++) {
-    const r = rngFrom({ s: i * 7919 + 11 }), players = () => ROLES.map((role, id): Player => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 60, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, 60])) as Record<Stat, number> }));
+    const r = rngFrom({ s: i * 7919 + 11 }), players = () => ROLES.map((role, id): Player => ({ id, nick: '', name: '', country: '', role, potential: 60, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, 60])) as Record<Stat, number> }));
     const side = (): Side => ({ name: '', tag: '', color: '', players: players(), know: 50, buying: 'auto', atk: aiTactic(r, map, 'atk'), def: aiTactic(r, map, 'def') });
     const m = new Match(map, [side(), side()], r);
     m.onRound = () => { for (const s of m.sides) { s.atk = aiTactic(r, map, 'atk'); s.def = aiTactic(r, map, 'def'); } };
@@ -322,13 +339,16 @@ export function deleteMap(c: Career, id: string) {
   syncMaps(c);
 }
 
+/** A computer team's rating, from how strong it is. */
+export const level = (c: Career, t: Team) => Math.round(1000 + (strength(c, t) - LEVEL[LAST]) * 15);
+/** Your chance to win a practice match. */
+export const odds = (c: Career, t: Team) => chance(c.rating ?? 1000, level(c, t));
 export function finishDay(c: Career, m: Match | null) {
-  const r = rngFrom(c.rng), d = today(c)!, me = mine(c), g = myGame(c);
+  const r = rngFrom(c.rng), d = today(c)!, g = myGame(c);
   if (g && !m) throw new Error('Today has a match to play first.');
   for (const x of d.games) {
     if (x === g) x.map = m!.arena.id;
-    const [w, l] = result(c, x, x === g ? (g.a === c.me ? [...m!.score] : [m!.score[1], m!.score[0]]) : quick(c, r, c.teams[x.a], c.teams[x.b]), d.kind === 'league');
-    w.money += WIN[w.div]; w.fans = Math.round(w.fans * 1.03 + 40); l.fans = Math.round(l.fans * 0.99);
+    result(c, x, x === g ? (g.a === c.me ? [...m!.score] : [m!.score[1], m!.score[0]]) : quick(c, r, c.teams[x.a], c.teams[x.b]), d.kind === 'league');
   }
   if (g && m) {
     learn(c.form, m); tally(c.stats, m);
@@ -336,134 +356,38 @@ export function finishDay(c: Career, m: Match | null) {
     const k = `${foe(c, g).id}:${m.arena.id}`; c.notes[k] = scout(c.notes[k], m, findPlan);
     const won = m.score[0] > m.score[1];
     say(c, `${d.label}: ${won ? 'beat' : 'lost to'} ${foe(c, g).name} ${m.score[0]}-${m.score[1]} on ${m.arena.name}.`);
-    for (const f of m.f) { f.p.kills += f.k; f.p.deaths += f.d; f.p.matches++; if (f.team === 0) f.p.stats.nerve = Math.min(97, f.p.stats.nerve + 0.15); }
-    me.maps[m.arena.id] = Math.min(100, me.maps[m.arena.id] + 2);
+    // Practice changes nothing about your own players.
+    for (const f of m.f) if (f.team) { f.p.kills += f.k; f.p.deaths += f.d; f.p.matches++; }
+    const us = c.rating ?? 1000, ai = level(c, foe(c, g)); c.rating = us + (won ? swing(us, ai) : -swing(ai, us));
   }
   if (d.kind === 'cup') cupNext(c, d, r);
-  money(c); train(c, r); market(c, r);
   d.done = true; c.day++;
   if (c.day >= c.days.length) endSeason(c, r);
 }
 function cupNext(c: Career, d: Day, r: Rng) {
   let winners = d.games.map((x) => (x.score![0] > x.score![1] ? x.a : x.b)), next = c.days.slice(c.day + 1).find((x) => x.kind === 'cup');
   if (next && d.label === CUP[0]) { const in1 = new Set(d.games.flatMap((x) => [x.a, x.b])); winners = shuffle(r, [...winners, ...c.teams.filter((t) => !in1.has(t.id)).sort((a, b) => a.div - b.div).slice(0, 32 - winners.length).map((t) => t.id)]); }
-  if (next) { for (let i = 0; i < winners.length; i += 2) next.games.push({ a: winners[i], b: winners[i + 1] }); if (winners.includes(c.me)) mine(c).money += 1500; return; }
+  if (next) { for (let i = 0; i < winners.length; i += 2) next.games.push({ a: winners[i], b: winners[i + 1] }); return; }
   const w = c.teams[winners[0]];
-  w.cups++; w.money += 40000;
-  say(c, w.id === c.me ? 'You won the Cup! 40,000 in prize money.' : `${w.name} won the Cup.`);
+  w.cups++;
+  say(c, w.id === c.me ? 'You won the Cup!' : `${w.name} won the Cup.`);
 }
 
 // --- Money and training -------------------------------------------------------------
-export const value = (p: Player) => { const age = p.age < 22 ? 1.25 : p.age > 27 ? 0.72 : 1; return Math.round((900 * 1.07 ** (overall(p) - 20) * age * (1 + Math.max(0, p.potential - overall(p)) * 0.02)) / 100) * 100; };
-export const wage = (p: Player) => Math.max(60, Math.round((value(p) * 0.011) / 10) * 10);
-export const income = (t: Team) => Math.round(SPONSOR[t.div] + t.fans * 0.08);
+export const value = (p: Pick<Player, 'stats' | 'potential'>) => Math.round((900 * 1.07 ** (overall(p) - 20) * (1 + Math.max(0, p.potential - overall(p)) * 0.02)) / 100) * 100;
+export const wage = (p: Pick<Player, 'stats' | 'potential'>) => Math.max(60, Math.round((value(p) * 0.011) / 10) * 10);
 export const wages = (c: Career, t: Team) => squad(c, t).reduce((n, p) => n + wage(p), 0);
-function money(c: Career) {
-  const me = mine(c);
-  me.money += income(me) - wages(c, me);
-  if (me.money < 0) say(c, 'The account is overdrawn. You cannot sign anyone until it recovers.');
-}
-function train(c: Career, r: Rng) {
-  const me = mine(c);
-  for (const p of squad(c, me)) {
-    const room = Math.max(0, p.potential - overall(p)), youth = p.age < 21 ? 1.3 : p.age < 25 ? 1 : p.age < 29 ? 0.6 : 0.3;
-    const gain = youth * (0.12 + Math.min(20, room) * 0.03) * (0.7 + r() * 0.6);
-    p.stats[p.focus] = Math.min(97, p.stats[p.focus] + (room > 0 ? gain : gain * 0.15));
-  }
-  me.maps[c.practice] = Math.min(100, me.maps[c.practice] + 1.5);
-}
-
-// --- Transfers ----------------------------------------------------------------------
-export const ownerOf = (c: Career, id: number) => c.teams.find((t) => t.ids.includes(id));
-export function asking(c: Career, id: number): number {
-  const t = ownerOf(c, id), p = c.players[id];
-  if (!t) return Math.round(value(p) * 0.3 / 100) * 100; // signing-on fee
-  const star = squad(c, t).every((x) => overall(x) <= overall(p));
-  return Math.round((value(p) * (star ? 1.7 : 1.3)) / 100) * 100;
-}
-/** Why this player can't be signed right now, or null. */
-export function blocked(c: Career, id: number): string | null {
-  const me = mine(c), p = c.players[id];
-  if (me.ids.includes(id)) return 'Already yours';
-  if (me.ids.length >= SQUAD_MAX) return `Squad is full (${SQUAD_MAX})`;
-  if (overall(p) > REACH[me.div]) return 'Wants a higher tier';
-  if (me.money < asking(c, id)) return 'Too expensive';
-  return null;
-}
-export function sign(c: Career, id: number): boolean {
-  if (blocked(c, id)) return false;
-  const me = mine(c), from = ownerOf(c, id), fee = asking(c, id);
-  me.money -= fee;
-  if (from) { from.money += fee; from.ids.splice(from.ids.indexOf(id), 1); refill(c, from, c.players[id]); } else c.free.splice(c.free.indexOf(id), 1);
-  me.ids.push(id);
-  say(c, `Signed ${c.players[id].nick} from ${from?.name ?? 'free agency'} for ${fee.toLocaleString('en')}.`);
-  return true;
-}
-/** A computer team that loses a player takes the free agent closest to that level. */
-function refill(c: Career, t: Team, lost: Player) {
-  if (!c.free.length) c.free.push(makePlayer(c, rngFrom(c.rng), overall(lost) - 3, lost.role).id);
-  // Someone from the same country is worth a few points of difference.
-  const home = nation(c, t) ?? lost.country, gap = (x: number) => Math.abs(overall(c.players[x]) - overall(lost)) + (c.players[x].country === home ? 0 : 5), id = c.free.reduce((m, x) => (gap(x) < gap(m) ? x : m));
-  c.free.splice(c.free.indexOf(id), 1); t.ids.push(id);
-}
-export function release(c: Career, id: number): boolean {
-  const me = mine(c);
-  if (me.ids.length <= SQUAD_MIN || !me.ids.includes(id)) return false;
-  drop(c, id); c.free.push(id);
-  say(c, `${c.players[id].nick} was released.`);
-  return true;
-}
-function drop(c: Career, id: number) {
-  const me = mine(c);
-  me.ids.splice(me.ids.indexOf(id), 1);
-  c.listed = c.listed.filter((x) => x !== id); c.offers = c.offers.filter((o) => o.player !== id);
-}
-export function acceptOffer(c: Career, o: Offer): boolean {
-  const me = mine(c), t = c.teams[o.team];
-  if (me.ids.length <= SQUAD_MIN || !c.offers.includes(o) || !me.ids.includes(o.player)) return false;
-  const worst = squad(c, t).reduce((m, p) => (overall(p) < overall(m) ? p : m));
-  drop(c, o.player);
-  t.ids.splice(t.ids.indexOf(worst.id), 1, o.player); c.free.push(worst.id);
-  t.money -= o.fee; me.money += o.fee;
-  say(c, `Sold ${c.players[o.player].nick} to ${t.name} for ${o.fee.toLocaleString('en')}.`);
-  return true;
-}
-function market(c: Career, r: Rng) {
-  c.offers = c.offers.filter(() => r() < 0.7);
-  for (const id of c.listed) {
-    if (r() > 0.55 || c.offers.some((o) => o.player === id)) continue;
-    const p = c.players[id], keen = c.teams.filter((t) => t.id !== c.me && t.money > value(p) && squad(c, t).some((x) => overall(x) < overall(p)));
-    if (!keen.length) continue;
-    const t = pick(r, keen), fee = Math.min(t.money, Math.round((value(p) * (0.8 + r() * 0.5)) / 100) * 100);
-    c.offers.push({ player: id, team: t.id, fee });
-    say(c, `${t.name} offer ${fee.toLocaleString('en')} for ${p.nick}.`);
-  }
-  // Computer teams improve through free agency now and then.
-  if (r() < 0.5 && c.free.length) {
-    const t = pick(r, c.teams.filter((x) => x.id !== c.me)), worst = squad(c, t).reduce((m, p) => (overall(p) < overall(m) ? p : m));
-    const up = c.free.map((i) => c.players[i]).filter((p) => overall(p) > overall(worst) + 2 && overall(p) < overall(worst) + 14).sort((a, b) => +(b.country === worst.country) - +(a.country === worst.country))[0];
-    if (up) { c.free.splice(c.free.indexOf(up.id), 1, worst.id); t.ids.splice(t.ids.indexOf(worst.id), 1, up.id); }
-  }
+/** What a player learns after a match between managers. */
+export function learnFrom(r: Rng, p: Pick<Player, 'stats' | 'potential' | 'focus'>) {
+  const room = Math.max(0, p.potential - overall(p)), gain = 1.3 * (0.12 + Math.min(20, room) * 0.03) * (0.7 + r() * 0.6); p.stats[p.focus] = Math.min(97, p.stats[p.focus] + (room > 0 ? gain : gain * 0.15));
 }
 
 function endSeason(c: Career, r: Rng) {
   const tables = TIERS.map((_, d) => table(c, d)), place = tables[mine(c).div].findIndex((t) => t.id === c.me) + 1;
-  tables.forEach((ts, d) => { ts[0].titles++; ts.forEach((t, i) => { t.money += Math.round(PRIZE[d] / (i + 1)); }); });
+  tables.forEach((ts) => { ts[0].titles++; });
   const from = mine(c).div;
   for (let d = 0; d < LAST; d++) { for (const t of tables[d].slice(-2)) t.div = d + 1; for (const t of tables[d + 1].slice(0, 2)) t.div = d; }
-  const me = mine(c), now = me.div;
-  for (const p of Object.values(c.players)) {
-    p.age++;
-    const own = me.ids.includes(p.id), room = p.potential - overall(p);
-    for (const s of STATS) {
-      if (p.age > 28 && (s === 'aim' || s === 'reflex')) p.stats[s] = Math.max(15, p.stats[s] - r() * (p.age - 27) * 0.8);
-      else if (!own && room > 0) p.stats[s] = Math.min(97, p.stats[s] + room * (0.1 + r() * 0.25));
-    }
-  }
-  // Older players retire from free agency and newcomers take their place.
-  c.free = c.free.filter((id) => { const out = c.players[id].age > 33; if (out) delete c.players[id]; return !out; });
-  for (const t of c.teams) if (t.id !== c.me) for (const p of squad(c, t)) if (p.age > 34) { t.ids.splice(t.ids.indexOf(p.id), 1, makePlayer(c, r, overall(p) - 2, p.role, p.country).id); delete c.players[p.id]; }
-  while (c.free.length < 45) { const p = makePlayer(c, r, 32 + r() * 36, pick(r, ROLES)); p.age = 17 + Math.floor(r() * 5); c.free.push(p.id); }
+  const now = mine(c).div;
   c.season++;
   schedule(c, r);
   say(c, `You finished ${place} of 8 in ${inTier(from)}. ${now < from ? `Promoted to ${inTier(now)}!` : now > from ? `Relegated to ${inTier(now)}.` : `Another season in ${inTier(now)}.`}`);
@@ -489,6 +413,9 @@ export function parseSave(text: string): Career {
   const good = (l: unknown) => Object.fromEntries(Object.entries(l ?? {}).filter(([, s]) => valid(s))); c.stats = good(c.stats); c.trials = good(c.trials);
   if (!c.homes) settle(c);
   if (c.teams.length < TIERS.length * 8) grow(c);
+  // There used to be free agents, and players had an age and could share a name.
+  const old = c as { free?: number[]; listed?: unknown; offers?: unknown }; for (const i of old.free ?? []) delete c.players[i]; delete old.free; delete old.listed; delete old.offers;
+  for (const p of Object.values(c.players)) delete (p as { age?: number }).age; tell(c, rngFrom({ s: c.rng.s ^ 0x1b873593 }));
   syncMaps(c);
   return c;
 }

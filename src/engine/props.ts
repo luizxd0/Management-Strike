@@ -1,3 +1,4 @@
+import { cos, hypot, sin } from './exact.ts';
 // What a map is made of besides its layout: objects, and materials for floors and walls.
 export type PropGroup = 'Floors' | 'Walls and doors' | 'Cover' | 'Vehicles' | 'Details';
 export interface PropInfo {
@@ -35,7 +36,7 @@ export const WALLS: Record<string, string> = { '.': 'Standard', b: 'Brick', p: '
 
 /** The cells an object takes up: those whose centre it covers. Even the thinnest one takes up a line of them, without gaps at any angle. */
 export function footprint(p: Prop): [x: number, y: number][] {
-  const t = (p.a * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), least = p.w < 1.5 && p.h < 1.5 ? 0.5 : 0.5 * (Math.abs(c) + Math.abs(s)), hw = Math.max(least, p.w / 2 - 0.15), hh = Math.max(least, p.h / 2 - 0.15), r = Math.hypot(hw, hh) + 0.01, out: [number, number][] = [];
+  const t = (p.a * Math.PI) / 180, c = cos(t), s = sin(t), least = p.w < 1.5 && p.h < 1.5 ? 0.5 : 0.5 * (Math.abs(c) + Math.abs(s)), hw = Math.max(least, p.w / 2 - 0.15), hh = Math.max(least, p.h / 2 - 0.15), r = hypot(hw, hh) + 0.01, out: [number, number][] = [];
   for (let y = Math.floor(p.y - r); y <= p.y + r; y++) for (let x = Math.floor(p.x - r); x <= p.x + r; x++) {
     const dx = x + 0.5 - p.x, dy = y + 0.5 - p.y, u = dx * c + dy * s + 1e-6, v = dy * c - dx * s + 1e-6; if (u > -hw + 3e-6 && u <= hw + 3e-6 && v > -hh + 3e-6 && v <= hh + 3e-6) out.push([x, y]);
   }
@@ -43,11 +44,11 @@ export function footprint(p: Prop): [x: number, y: number][] {
 }
 /** The cells of a pair of open doors or of an open window: those behind a leaf, and those between them. */
 export function doorway(p: Prop): { shut: [number, number][]; free: [number, number][] } {
-  const { w, gap } = leaves(p), t = (p.a * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), all = footprint({ ...p, w }), mid = ([x, y]: [number, number]) => Math.abs((x + 0.5 - p.x) * c + (y + 0.5 - p.y) * s) <= gap / 2;
+  const { w, gap } = leaves(p), t = (p.a * Math.PI) / 180, c = cos(t), s = sin(t), all = footprint({ ...p, w }), mid = ([x, y]: [number, number]) => Math.abs((x + 0.5 - p.x) * c + (y + 0.5 - p.y) * s) <= gap / 2;
   return { shut: all.filter((q) => !mid(q)), free: all.filter(mid) };
 }
 /** Whether a point is on an object, with a little room to spare for a pointer. */
 export function onProp(p: Prop, q: { x: number; y: number }, room = 0.15) {
-  const t = (p.a * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t), dx = q.x - p.x, dy = q.y - p.y;
+  const t = (p.a * Math.PI) / 180, c = cos(t), s = sin(t), dx = q.x - p.x, dy = q.y - p.y;
   return Math.abs(dx * c + dy * s) <= Math.max(0.4, p.w / 2) + room && Math.abs(dy * c - dx * s) <= Math.max(0.4, p.h / 2) + room;
 }

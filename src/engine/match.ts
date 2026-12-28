@@ -1,5 +1,6 @@
 // The match itself: a 10 Hz simulation of ten players. The viewer only draws this,
 // so a watched match and an instant result are the same thing.
+import { atan2, cos, exp, hypot, sin } from './exact.ts';
 import { ARENA, clear, dist, flat, free, heading, inSite, isOpen, joined, joins, jump, onStairs, setDoor, siteCentre, slide, snap, walkDist, withDoors, type Arena, type Pt, type Site } from './maps.ts';
 import { BACKSTAB, BLAST, DEFUSE, FIRE, FUSE, GUNS, HEAR, HELMET, KEVLAR, KIT, NADE_INFO, NADES_MAX, PAY, PLANT, WALK, nadeCost, type Gun, type GunId } from './gear.ts';
 import type { Nade, Player, Rng, Tactic } from './types.ts';
@@ -92,7 +93,7 @@ export class Match {
       if (f.main) f.main = full(f.main.gun);
       f.side = full(f.side.gun); f.bought = []; f.income = 0; f.reload = 0; f.spray = 0;
       const s = f.team === atk ? a.atk : a.def, q = snap(a, { x: s.x + [0, 1.6, -1.6, 0.8, -0.8][f.slot], y: s.y + [0, -1.4, 1.2, 2.2, -2.2][f.slot], z: s.z });
-      Object.assign(f, { ...q, z: q.z ?? 0, px: q.x, py: q.y, hp: 100, thrown: new Set<number>(), busy: 0, wait: 0, target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, leap: null, rotateAt: 0, rotateTo: null, moving: false, quiet: false, stalk: null, sized: null, cover: null, spooked: null, burn: 0, shift: { x: (this.rng() - 0.5) * 4, y: (this.rng() - 0.5) * 4 }, ang: Math.atan2(a.h / 2 - q.y, a.w / 2 - q.x) });
+      Object.assign(f, { ...q, z: q.z ?? 0, px: q.x, py: q.y, hp: 100, thrown: new Set<number>(), busy: 0, wait: 0, target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, leap: null, rotateAt: 0, rotateTo: null, moving: false, quiet: false, stalk: null, sized: null, cover: null, spooked: null, burn: 0, shift: { x: (this.rng() - 0.5) * 4, y: (this.rng() - 0.5) * 4 }, ang: atan2(a.h / 2 - q.y, a.w / 2 - q.x) });
     }
     this.buy(0); this.buy(1);
     this.t = 0; this.clock = ROUND; this.phase = 'live'; this.winner = null; this.message = ''; this.go = false;
@@ -162,13 +163,13 @@ export class Match {
   private sees(f: Fighter, e: Fighter): boolean {
     if (f.blind > this.t) return false;
     const d = dist(f, e);
-    let turn = Math.abs(Math.atan2(e.y - f.y, e.x - f.x) - f.ang) % (Math.PI * 2);
+    let turn = Math.abs(atan2(e.y - f.y, e.x - f.x) - f.ang) % (Math.PI * 2);
     if (turn > Math.PI) turn = Math.PI * 2 - turn;
     if (turn > 1 && d > 3) return false;
     for (const s of this.smokes) {
       if ((s.z ?? 0) !== f.z && (s.z ?? 0) !== e.z) continue;
       const k = Math.max(0, Math.min(1, ((s.x - f.x) * (e.x - f.x) + (s.y - f.y) * (e.y - f.y)) / (d * d || 1)));
-      if (d > 2 && Math.hypot(f.x + (e.x - f.x) * k - s.x, f.y + (e.y - f.y) * k - s.y) < SMOKE_R) return false;
+      if (d > 2 && hypot(f.x + (e.x - f.x) * k - s.x, f.y + (e.y - f.y) * k - s.y) < SMOKE_R) return false;
     }
     return clear(this.arena, f, e);
   }
@@ -262,9 +263,9 @@ export class Match {
     const a = this.arena, way = f.cover!;
     while (way.length > 1 && (way[1].z ?? 0) === f.z && free(a, f, way[1])) way.shift(); // cut corners where the way is open
     const to = way[0], l = flat(f, to), danger = f.target ?? this.lastCall(f) ?? this.ear(f, 5);
-    if (l > 0.15) { const move = Math.min(l, SPEED * f.gun.pace * DT); this.walk(f, to, f.x + ((to.x - f.x) / l) * move, f.y + ((to.y - f.y) / l) * move); f.quiet = false; f.ang = Math.atan2(to.y - f.y, to.x - f.x) || f.ang; }
+    if (l > 0.15) { const move = Math.min(l, SPEED * f.gun.pace * DT); this.walk(f, to, f.x + ((to.x - f.x) / l) * move, f.y + ((to.y - f.y) / l) * move); f.quiet = false; f.ang = atan2(to.y - f.y, to.x - f.x) || f.ang; }
     else if (way.length > 1) { way.shift(); if (onStairs(a, f)) f.z = way[0].z ?? 0; }
-    else if (danger) f.ang = Math.atan2(danger.y - f.y, danger.x - f.x);
+    else if (danger) f.ang = atan2(danger.y - f.y, danger.x - f.x);
   }
 
   private look(f: Fighter, up: Fighter[]) {
@@ -299,7 +300,7 @@ export class Match {
     if (fire && f.burn > 1 + (100 - this.stat(f, 'reflex')) / 30 && !mustDefuse && !survives) {
       if (working) c.work = 0;
       f.cover = null; this.escape(f, fire);
-      if (f.target && hand.mag && !f.reload && f.gun !== GUNS.knife) { f.ang = Math.atan2(f.target.y - f.y, f.target.x - f.x); f.react -= DT; if (f.react <= 0) while (f.cool <= 1e-6 && hand.mag > 0 && f.target.hp > 0) this.fire(f, f.target, hand); }
+      if (f.target && hand.mag && !f.reload && f.gun !== GUNS.knife) { f.ang = atan2(f.target.y - f.y, f.target.x - f.x); f.react -= DT; if (f.react <= 0) while (f.cool <= 1e-6 && hand.mag > 0 && f.target.hp > 0) this.fire(f, f.target, hand); }
       return;
     }
     if (f.reload) {
@@ -319,7 +320,7 @@ export class Match {
     if (f.target && !mustDefuse && this.knife(f, f.target)) return;
     if (f.target && !mustDefuse) {
       if (working) c.work = 0;
-      f.ang = Math.atan2(f.target.y - f.y, f.target.x - f.x);
+      f.ang = atan2(f.target.y - f.y, f.target.x - f.x);
       f.react -= DT;
       if (!hand.mag) {
         const other = f.main && hand === f.main ? f.side : f.main;
@@ -352,19 +353,19 @@ export class Match {
     }
     this.travel(f, 1, true);
   }
-  private away(e: Fighter, f: Pt) { const a = Math.abs(Math.atan2(f.y - e.y, f.x - e.x) - e.ang) % (Math.PI * 2); return a > Math.PI ? Math.PI * 2 - a : a; }
+  private away(e: Fighter, f: Pt) { const a = Math.abs(atan2(f.y - e.y, f.x - e.x) - e.ang) % (Math.PI * 2); return a > Math.PI ? Math.PI * 2 - a : a; }
   /** Sneaks up on someone who is looking the other way, or fights on with the knife when out of bullets. */
   private knife(f: Fighter, e: Fighter): boolean {
     const d = dist(f, e), back = this.away(e, f) > 1.7 && e.target !== f, dry = !f.side.mag && !f.side.spare && !(f.main?.mag || f.main?.spare);
     if (f.sized !== e) { f.sized = e; f.stalk = null; if (back && d < 6.5 && f.facing === 1 && this.rng() < 0.25 + this.stat(f, 'nerve') * 0.005) { f.stalk = e; f.gun = GUNS.knife; f.reload = 0; } }
     if (f.stalk !== e && !dry) return false;
     if (f.stalk && (!back || f.facing > 1) && d > 1.6 && !dry) { f.stalk = null; this.swap(f, f.main ?? f.side); return true; }
-    f.ang = Math.atan2(e.y - f.y, e.x - f.x); f.gun = GUNS.knife;
+    f.ang = atan2(e.y - f.y, e.x - f.x); f.gun = GUNS.knife;
     if (d < 1.25) {
       if (f.cool > 0) return true;
       const raw = back ? BACKSTAB : GUNS.knife.dmg; f.cool = GUNS.knife.every;
       this.hurt(e, e.armor > 0 ? raw * GUNS.knife.pen : raw, f, 'knife', false);
-      if (e.hp > 0) e.ang = Math.atan2(f.y - e.y, f.x - e.x);
+      if (e.hp > 0) e.ang = atan2(f.y - e.y, f.x - e.x);
       if (!dry) { f.stalk = null; this.swap(f, f.main ?? f.side); }
       return true;
     }
@@ -391,7 +392,7 @@ export class Match {
     for (const [i, d] of a.doors.entries()) {
       const was = this.doors[i]; if (d.z !== f.z || (was && this.t - was.t >= SWING)) continue;
       if (![0, 0.45, 0.9].some((k) => { const s = (l + k) / l; return d.cells.includes(f.z * a.w * a.h + Math.floor(f.y + (q.y - f.y) * s) * a.w + Math.floor(f.x + (q.x - f.x) * s)); })) continue;
-      if (!was) { const t = (d.p.a * Math.PI) / 180; this.doors[i] = { t: this.t, front: (f.y - d.p.y) * Math.cos(t) - (f.x - d.p.x) * Math.sin(t) > 0 }; this.carry(f, this.f.filter((e) => e.hp > 0)); }
+      if (!was) { const t = (d.p.a * Math.PI) / 180; this.doors[i] = { t: this.t, front: (f.y - d.p.y) * cos(t) - (f.x - d.p.x) * sin(t) > 0 }; this.carry(f, this.f.filter((e) => e.hp > 0)); }
       return true;
     }
     return false;
@@ -423,7 +424,7 @@ export class Match {
   /** Like Counter-Strike, the dead leave their best gun, their best grenade and their kit. */
   private spill(e: Fighter) {
     const nade = (['molotov', 'smoke', 'he', 'flash'] as const).find((k) => e.nades.includes(k)) ?? null, turn = this.rng() * 6.28;
-    const put = (d: Partial<Drop>, a: number) => { const x = e.x + Math.cos(a) * 0.95, y = e.y + Math.sin(a) * 0.95, ok = isOpen(this.arena, x, y, e.z); this.drops.push({ x: ok ? x : e.x, y: ok ? y : e.y, z: e.z, held: null, kit: false, nade: null, ...d }); };
+    const put = (d: Partial<Drop>, a: number) => { const x = e.x + cos(a) * 0.95, y = e.y + sin(a) * 0.95, ok = isOpen(this.arena, x, y, e.z); this.drops.push({ x: ok ? x : e.x, y: ok ? y : e.y, z: e.z, held: null, kit: false, nade: null, ...d }); };
     put({ held: e.main ?? e.side }, turn);
     if (nade) put({ nade }, turn + 2.1);
     if (e.kit) put({ kit: true }, turn + 4.2);
@@ -443,7 +444,7 @@ export class Match {
     const raw = g.dmg * (head ? g.head : legs ? 0.75 : 1) * (0.94 + this.rng() * 0.06), dmg = covered ? raw * g.pen : raw;
     if (covered) { e.armor = Math.max(0, e.armor - (raw - dmg) * 0.5); if (!e.armor) e.helmet = false; }
     this.hurt(e, dmg, f, g.id, head);
-    if (e.hp > 0 && !e.target) e.ang = Math.atan2(f.y - e.y, f.x - e.x);
+    if (e.hp > 0 && !e.target) e.ang = atan2(f.y - e.y, f.x - e.x);
   }
 
   private hurt(e: Fighter, amount: number, f: Fighter, how: GunId | Nade, head: boolean) {
@@ -477,18 +478,18 @@ export class Match {
     if (d > 0.35) {
       const h = heading(a, f, goal.at), l = flat(f, h) || 1, move = Math.min(l, SPEED * speed * DT);
       const nx = f.x + ((h.x - f.x) / l) * move, ny = f.y + ((h.y - f.y) / l) * move, here = this.burning(f);
-      const ahead = !here && this.fires.some((s) => (s.z ?? 0) === f.z && Math.hypot(nx - s.x, ny - s.y) < s.r + 0.3);
+      const ahead = !here && this.fires.some((s) => (s.z ?? 0) === f.z && hypot(nx - s.x, ny - s.y) < s.r + 0.3);
       // Nobody walks into fire unless the round depends on it, and anyone caught in it gets out.
-      if (ahead && !(this.phase === 'set' && f.team !== this.attackers && this.charge.t - this.t < 14)) { if (turn) f.ang = Math.atan2(h.y - f.y, h.x - f.x); return; }
+      if (ahead && !(this.phase === 'set' && f.team !== this.attackers && this.charge.t - this.t < 14)) { if (turn) f.ang = atan2(h.y - f.y, h.x - f.x); return; }
       if (here && dist(f, goal.at) < here.r + 1.5) return this.escape(f, here);
       this.walk(f, h, nx, ny);
-      if (turn) f.ang = Math.atan2(h.y - f.y, h.x - f.x) || f.ang;
+      if (turn) f.ang = atan2(h.y - f.y, h.x - f.x) || f.ang;
     } else if (this.burning(f)) this.escape(f, this.burning(f)!);
     else if (turn) {
       // Hold the angle, unless a teammate has just called something in view.
       const call = [...this.seen[f.team].values()].filter((s) => this.t - s.t < 2 && dist(s, f) < 22 && clear(a, f, s))[0];
       const ear = this.ear(f, 1.5), w = call && this.rng() < 0.3 + this.stat(f, 'teamplay') * 0.006 ? call : ear && clear(a, f, ear) ? ear : goal.watch;
-      if (w && dist(w, f) > 0.5) f.ang = Math.atan2(w.y - f.y, w.x - f.x);
+      if (w && dist(w, f) > 0.5) f.ang = atan2(w.y - f.y, w.x - f.x);
     }
   }
 
@@ -525,7 +526,7 @@ export class Match {
       }
       if (!f.post) {
         // Guard from a spot with a view of the bomb: the usual ones if they have it, or else a few steps off it.
-        const spin = f.slot * 1.257, near = [4.5, 3.2, 2].map((d) => snap(a, { x: c.x + Math.cos(spin) * d, y: c.y + Math.sin(spin) * d, z: c.z }));
+        const spin = f.slot * 1.257, near = [4.5, 3.2, 2].map((d) => snap(a, { x: c.x + cos(spin) * d, y: c.y + sin(spin) * d, z: c.z }));
         f.post = [...a.holds[site].slice(f.slot, f.slot < 3 ? f.slot + 1 : f.slot), ...near].map((q) => snap(a, q)).find((q) => clear(a, q, c)) ?? snap(a, c);
       }
       // Cover the ways defenders come back, from their start and from the other site, or wherever a teammate last called one.
@@ -562,9 +563,9 @@ export class Match {
   /** The fire someone is standing in. It does not reach through walls. */
   burning(f: Pt) { return this.fires.find((s) => dist(s, f) < s.r && (dist(s, f) < 1 || clear(this.arena, s, f))); }
   private escape(f: Fighter, fire: Pt) {
-    const out = Math.atan2(f.y - fire.y, f.x - fire.x);
+    const out = atan2(f.y - fire.y, f.x - fire.x);
     for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 2, -2, 3.1]) {
-      const x = f.x + Math.cos(out + turn) * SPEED * DT, y = f.y + Math.sin(out + turn) * SPEED * DT;
+      const x = f.x + cos(out + turn) * SPEED * DT, y = f.y + sin(out + turn) * SPEED * DT;
       if (isOpen(this.arena, x, y, f.z) && (!this.arena.block || free(this.arena, f, { x, y, z: f.z }))) { const q = slide(this.arena, f, x, y); if (this.arena.climb && this.leap(f, q)) return; Object.assign(f, q); f.moving = true; f.ang = out + turn; return; }
     }
   }
@@ -601,9 +602,9 @@ export class Match {
   private toss(f: Fighter, kind: Nade, at: Pt): boolean {
     f.nades.splice(f.nades.indexOf(kind), 1);
     const skill = this.stat(f, 'utility'), d = dist(f, at), off = (100 - skill) * 0.0035 * d * this.rng(), turn = this.rng() * 6.28;
-    const to = snap(this.arena, { x: at.x + Math.cos(turn) * off, y: at.y + Math.sin(turn) * off, z: at.z });
+    const to = snap(this.arena, { x: at.x + cos(turn) * off, y: at.y + sin(turn) * off, z: at.z });
     this.air.push({ kind, from: { x: f.x, y: f.y, z: f.z }, to, t0: this.t, t1: this.t + 0.45 + d * 0.035, by: f, skill });
-    f.busy = this.t + 0.4; f.ang = Math.atan2(at.y - f.y, at.x - f.x); this.lastThrow[f.team] = this.t;
+    f.busy = this.t + 0.4; f.ang = atan2(at.y - f.y, at.x - f.x); this.lastThrow[f.team] = this.t;
     return true;
   }
   private land({ kind, to, by, skill }: Flying) {
@@ -616,7 +617,7 @@ export class Match {
     } else for (const e of this.f) {
       const d = dist(e, to), ally = e.team === by.team;
       if (e.hp <= 0 || (d > 1.5 && !clear(this.arena, e, to))) continue;
-      if (kind === 'he') { if (d < BLAST.r && !ally) { const raw = BLAST.dmg * Math.exp(-4.5 * (d / BLAST.r) ** 2), dmg = e.armor ? raw * BLAST.armour : raw; if (e.armor) e.armor = Math.max(0, e.armor - (raw - dmg) * 0.5); this.hurt(e, dmg, by, 'he', false); } continue; }
+      if (kind === 'he') { if (d < BLAST.r && !ally) { const raw = BLAST.dmg * exp(-4.5 * (d / BLAST.r) * (d / BLAST.r)), dmg = e.armor ? raw * BLAST.armour : raw; if (e.armor) e.armor = Math.max(0, e.armor - (raw - dmg) * 0.5); this.hurt(e, dmg, by, 'he', false); } continue; }
       // A flash blinds anyone who can see it: longest up close and looking at it, briefly from behind.
       if (d > FLASH_R || e === by || (ally ? this.rng() < 0.8 + skill * 0.0015 : this.rng() > skill * 0.0102 - 0.02)) continue;
       const turned = this.away(e, to), secs = Math.max(1, skill * 0.075 - 0.6) * (1 - d / 20) * (turned < 1.2 ? 1 : turned < 2 ? 0.55 : 0.2);
@@ -684,8 +685,8 @@ export class Match {
   private approach(f: Fighter): Pt {
     const a = this.arena, ends = (['A', 'M', 'B'] as const).map((l) => snap(a, a.lanes[l].at(-1)!)), post = f.post!;
     const near = ends.reduce((m, q) => (walkDist(a, post, q) < walkDist(a, post, m) ? q : m)), eye = f.slot % 2 && near !== ends[1] && walkDist(a, post, ends[1]) < 24 ? ends[1] : near;
-    const at = clear(a, post, eye) ? eye : heading(a, post, eye, 9), sway = Math.sin(this.t * 0.9 + f.slot * 2) * 0.3, dx = at.x - f.x, dy = at.y - f.y;
-    return { x: f.x + dx * Math.cos(sway) - dy * Math.sin(sway), y: f.y + dx * Math.sin(sway) + dy * Math.cos(sway) };
+    const at = clear(a, post, eye) ? eye : heading(a, post, eye, 9), sway = sin(this.t * 0.9 + f.slot * 2) * 0.3, dx = at.x - f.x, dy = at.y - f.y;
+    return { x: f.x + dx * cos(sway) - dy * sin(sway), y: f.y + dx * sin(sway) + dy * cos(sway) };
   }
   private lastCall(f: Fighter): (Pt & { t: number }) | undefined {
     let best: (Pt & { t: number }) | undefined;

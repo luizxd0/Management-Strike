@@ -6,7 +6,7 @@ import { ARENA, ARENAS, clear, siteCentre, snap, walkDist } from '../src/engine/
 import { PRESETS, ROLES, STATS, rngFrom, type Player, type Stat } from '../src/engine/types.ts';
 
 const MAP = 'dust2', arena = ARENA.get(MAP)!;
-const five = (v: number): Player[] => ROLES.map((role, id) => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 90, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, v])) as Record<Stat, number> }));
+const five = (v: number): Player[] => ROLES.map((role, id) => ({ id, nick: '', name: '', country: '', role, potential: 90, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, v])) as Record<Stat, number> }));
 const plan = (name: string, map = MAP) => PRESETS.find((t) => t.id === `${map}:${name}`)!;
 const side = (v: number, map = MAP): Side => ({ name: '', tag: '', color: '', players: five(v), know: 50, buying: 'force', atk: plan('Split A', map), def: plan('Two, one, two', map) });
 const match = (v: number, seed = 3, map = MAP) => { const m = new Match(map, [side(v, map), side(v, map)], rngFrom({ s: seed }), 0); for (const f of m.f) f.money = 9000; m.restock(); return m; };

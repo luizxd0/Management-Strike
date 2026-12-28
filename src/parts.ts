@@ -6,7 +6,7 @@ import { countryName, flagImage } from './flags.ts';
 import { h } from './ui.ts';
 
 export const badge = (t: Team, size = 26) => h('img', { src: crest(t.id, t.tag, t.color), alt: '', class: 'crest', style: `height:${size}px` });
-export const face = (p: Player, color: string, size = 42) => h('img', { src: portrait(p.id, color), alt: '', class: 'face', draggable: 'false', style: `width:${size}px;height:${size}px` });
+export const face = (p: Player, color: string, size = 42) => h('img', { src: portrait(p.face ?? p.id, color), alt: '', class: 'face', draggable: 'false', style: `width:${size}px;height:${size}px` });
 export const flag = (code: string | null, height = 13) => h('img', { src: flagImage(code), alt: countryName(code), title: countryName(code), class: 'flag', draggable: 'false', style: `height:${height}px;width:${height * 1.5}px` });
 const hue = (v: number) => Math.max(0, Math.min(140, (v - 30) * 2.3));
 export const grade = (v: number) => h('span', { class: 'stat', style: `--v:${Math.round(v)}%;--h:${hue(v)}` }, Math.round(v));
