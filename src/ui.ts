@@ -1,4 +1,5 @@
 // Small DOM helpers. Text always goes in as text nodes, so names from a save can never become HTML.
+import { LOCALE } from './i18n.ts';
 export type Kid = Node | string | number | null | undefined | false | Kid[];
 export function h(tag: string, at: Record<string, any> = {}, ...kids: Kid[]): any {
   const el = document.createElement(tag);
@@ -15,7 +16,7 @@ export function h(tag: string, at: Record<string, any> = {}, ...kids: Kid[]): an
 export const fill = (el: HTMLElement, ...kids: Kid[]) => el.replaceChildren(...h('div', {}, kids).childNodes);
 export const btn = (label: Kid, onclick: () => void, at = {}) => h('button', { type: 'button', onclick, ...at }, label);
 export const choose = (opts: [string, string][], now: string, fn: (v: string) => void, label: string) => { const s = h('select', { 'aria-label': label, onchange: () => fn(s.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === now }, t))); return s; };
-export const money = (n: number) => Math.round(n).toLocaleString('en');
+export const money = (n: number) => Math.round(n).toLocaleString(LOCALE);
 export const toast = (t: string) => { document.querySelector('.toast')?.remove(); const el = h('div', { class: 'toast', role: 'status' }, t); document.body.append(el); setTimeout(() => el.remove(), 3400); };
 export const head = (title: string, sub: Kid, ...right: Kid[]) => h('div', { class: 'head' }, h('div', {}, h('h1', {}, title), h('p', { class: 'soft' }, sub)), h('div', { class: 'row' }, right));
 

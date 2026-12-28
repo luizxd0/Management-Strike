@@ -1,10 +1,13 @@
 // Serves the built game (the "live" folder) on this PC only, together with the accounts, careers and maps in its database. Usage: node serve.mjs [folder] [port] [data folder]
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
-import { gameApi } from './server/api.ts';
+import { pathToFileURL } from 'node:url';
 
-const root = join(import.meta.dirname, process.argv[2] ?? 'live'), port = Number(process.argv[3] ?? 4320), api = gameApi(join(import.meta.dirname, process.argv[4] ?? 'data'));
+const root = join(import.meta.dirname, process.argv[2] ?? 'live'), port = Number(process.argv[3] ?? 4320), own = join(root, 'server', 'api.ts');
+// A published game brings its own server and match code, so work on the source never reaches it before the next `node publish.mjs`.
+const { gameApi } = await import(existsSync(own) ? pathToFileURL(own).href : './server/api.ts'), api = gameApi(join(import.meta.dirname, process.argv[4] ?? 'data'));
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css' };
 // The page only runs the game's own code, and only talks to this server.
 const RULES = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";

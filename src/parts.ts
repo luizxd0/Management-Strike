@@ -1,5 +1,6 @@
 // Small pieces shared by the career screens: crests, faces, flags and ratings.
 import { nation, type Career, type Team } from './engine/career.ts';
+import { local, tr } from './i18n.ts';
 import { STAT_INFO, type Player, type Stat } from './engine/types.ts';
 import { crest, portrait } from './art.ts';
 import { countryName, flagImage } from './flags.ts';
@@ -15,6 +16,8 @@ export const teamName = (c: Career, t: Team) => h('span', { class: 'tm' }, badge
 /** One skill as a bar. With another player's rating, it is marked on the bar and the difference is shown. */
 export function skill(s: Stat, v: number, other?: number) {
   const d = other === undefined ? 0 : Math.round(v) - Math.round(other);
-  return h('div', { class: 'skill', title: STAT_INFO[s][1] }, h('span', {}, STAT_INFO[s][0]), h('div', { class: 'track', style: `--h:${hue(v)}` }, h('i', { style: `width:${v}%` }), other !== undefined && h('em', { style: `left:${other}%` })), h('b', {}, Math.round(v)), other !== undefined && gap(d));
+  return h('div', { class: 'skill', title: tr(STAT_INFO[s][1]) }, h('span', {}, tr(STAT_INFO[s][0])), h('div', { class: 'track', style: `--h:${hue(v)}` }, h('i', { style: `width:${v}%` }), other !== undefined && h('em', { style: `left:${other}%` })), h('b', {}, Math.round(v)), other !== undefined && gap(d));
 }
 export const gap = (d: number) => h('span', { class: `gap2 ${d > 0 ? 'plus' : d < 0 ? 'minus' : ''}` }, d > 0 ? `+${d}` : d < 0 ? `−${-d}` : '=');
+/** The name of a plan. Only ready-made ones are translated. */
+export const planName = (t: { name: string; own?: boolean }) => (t.own ? t.name : local(t.name));

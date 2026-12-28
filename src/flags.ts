@@ -1,4 +1,5 @@
 // Country flags, drawn as small vector pictures because Windows browsers do not show flag emoji.
+import { tr } from './i18n.ts';
 const bars = (dir: 'h' | 'v', ...c: string[]) => c.map((f, i) => (dir === 'h' ? `<path fill="${f}" d="M0 ${(24 / c.length) * i}h36v${24 / c.length}H0z"/>` : `<path fill="${f}" d="M${(36 / c.length) * i} 0h${36 / c.length}v24H${(36 / c.length) * i}z"/>`)).join('');
 const cross = (bg: string, fg: string) => `<path fill="${bg}" d="M0 0h36v24H0z"/><path fill="${fg}" d="M10 0h5v24h-5zM0 9.5h36v5H0z"/>`;
 const star = (x: number, y: number, r: number, turn = -90) => Array.from({ length: 10 }, (_, i) => { const a = ((turn + i * 36) * Math.PI) / 180, q = i % 2 ? r * 0.4 : r; return `${(x + Math.cos(a) * q).toFixed(2)},${(y + Math.sin(a) * q).toFixed(2)}`; }).join(' ');
@@ -21,7 +22,7 @@ const DRAW: Record<string, [name: string, art: string]> = {
   USA: ['United States', `<path fill="#fff" d="M0 0h36v24H0z"/>${Array.from({ length: 7 }, (_, i) => `<path fill="#b22234" d="M0 ${((i * 48) / 13).toFixed(2)}h36v1.85H0z"/>`).join('')}<path fill="#3c3b6e" d="M0 0h15v12.9H0z"/>${Array.from({ length: 12 }, (_, i) => `<circle cx="${2.4 + (i % 4) * 3.4}" cy="${2.6 + Math.floor(i / 4) * 3.8}" r=".9" fill="#fff"/>`).join('')}`],
 };
 const WORLD: [string, string] = ['International', '<path fill="#3d5a80" d="M0 0h36v24H0z"/><g fill="none" stroke="#dfe8f5" stroke-width="1.3"><circle cx="18" cy="12" r="8"/><ellipse cx="18" cy="12" rx="3.6" ry="8"/><path d="M10 12h16M11.4 7.8h13.2M11.4 16.2h13.2"/></g>'];
-export const countryName = (code: string | null) => (code && DRAW[code] ? DRAW[code] : WORLD)[0];
+export const countryName = (code: string | null) => tr((code && DRAW[code] ? DRAW[code] : WORLD)[0]);
 const made = new Map<string, string>();
 /** A picture address for a country code. Anything unknown, or null, is the international flag. */
 export function flagImage(code: string | null): string {

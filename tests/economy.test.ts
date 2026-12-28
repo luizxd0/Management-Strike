@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARENA } from '../src/engine/maps.ts';
+import { ARENA, clear, dist } from '../src/engine/maps.ts';
 import { rngFrom } from '../src/engine/types.ts';
 import { DT, Match, inHand, type Fighter } from '../src/engine/match.ts';
 import { DEFUSE, GUNS, NADE_INFO, PAY } from '../src/engine/gear.ts';
@@ -93,6 +93,18 @@ test('a flash blinds those who see it, less when turned away, and not through wa
   const flash = (ang: number, far = false) => { const m = match() as any, e = team(m, 1)[0]; for (const f of m.f) if (f !== e) f.hp = 0; const d = ARENA.get('dust2')!.def; Object.assign(e, far ? { x: d.x, y: d.y } : { x: spot.x, y: spot.y + 1 }, { ang }); m.land({ kind: 'flash', to: spot, by: m.f[0], skill: 100 }); return e.blind - m.t; };
   const facing = flash(-Math.PI / 2), away = flash(Math.PI / 2);
   assert.ok(facing > 3 && away > 0 && away < facing / 3, `${facing} ${away}`); assert.ok(flash(0, true) <= 0);
+});
+test('whoever throws a flash steps out behind it, and a kill on a blind player is noted', () => {
+  const run = (seed: number, peek: boolean) => {
+    const m = match(seed) as any, a = m.arena, [f, e] = [team(m, m.attackers)[0], team(m, 1 - m.attackers)[0]], spot = a.holds.A[0]; for (const x of m.f) if (x !== f && x !== e) x.hp = 0; m.lob = () => false; if (!peek) m.followUp = () => {};
+    Object.assign(e, { x: spot.x, y: spot.y, z: spot.z ?? 0 }); let from: any = null;
+    for (let y = 0; y < a.h && !from; y++) for (let x = 0; x < a.w && !from; x++) { const q = { x: x + 0.5, y: y + 0.5, z: e.z }; if (!a.open[q.z * a.w * a.h + y * a.w + x] || dist(q, e) > 11 || dist(q, e) < 6 || clear(a, q, e)) continue; Object.assign(f, q); const v = m.view(f, e); if (v && dist(v, q) > 1.5 && dist(v, q) < 4) from = q; }
+    assert.ok(from, 'there is a corner to throw from'); e.ang = Math.atan2(from.y - e.y, from.x - e.x); const act = m.act.bind(m); m.act = (x: Fighter) => { if (x !== e) act(x); }; f.nades = ['flash']; m.toss(f, 'flash', { x: e.x, y: e.y, z: e.z });
+    let saw = false, hit = false; for (let i = 0; i < 80 && e.hp > 0 && m.phase === 'live'; i++) { m.step(); if (e.blind > m.t) { hit = true; saw ||= f.target === e; } } return { hit, saw, kill: m.kills[0] };
+  };
+  const seeds = Array.from({ length: 80 }, (_, i) => i + 1), on = seeds.map((s) => run(s, true)), off = seeds.map((s) => run(s, false)), n = (l: typeof on) => l.filter((x) => x.saw).length / l.filter((x) => x.hit).length;
+  assert.ok(on.filter((x) => x.hit).length > 9 && n(on) > 0.8 && n(off) < 0.3, `${n(on)} against ${n(off)}`); assert.ok(on.some((x) => x.kill?.blind));
+  const m = match() as any, [f, e] = [team(m, 0)[0], team(m, 1)[0]]; m.hurt(e, 500, f, 'ak47', false); assert.equal(m.kills[0].blind, false);
 });
 test('fire starts at 1 and climbs to 8 a hit, five times a second, through armour, and not through walls', () => {
   const m = match() as any, [f, by] = [team(m, 1)[0], team(m, 0)[0]]; for (const x of m.f) if (x !== f && x !== by) x.hp = 0;

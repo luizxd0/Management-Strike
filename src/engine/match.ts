@@ -32,11 +32,12 @@ export interface Fighter {
   target: Fighter | null; react: number; cool: number; blind: number; leg: number; post: Pt | null; rotateAt: number; rotateTo: Site | null;
   k: number; d: number; dmg: number; shift: Pt;
   /** Walking, so silent. */ quiet: boolean; facing: number; stalk: Fighter | null; sized: Fighter | null;
-  /** The way to a spot out of the enemy's sight, while reloading. */ cover: Pt[] | null; /** The enemy they last made that choice about. */ spooked: Fighter | null; /** Hits taken in a row from standing in fire. */ burn: number; /** The last jump onto or off a box: when it began, from which cell to which, and whether it went up. */ leap: { t: number; from: number; to: number; up: boolean } | null;
+  /** The way to a spot out of the enemy's sight, while reloading. */ cover: Pt[] | null; /** The enemy they last made that choice about. */ spooked: Fighter | null; /** Hits taken in a row from standing in fire. */ burn: number; /** Stepping out behind a flash of their own team: to where, what to look at, and when. */ peek: Peek | null; /** The last jump onto or off a box: when it began, from which cell to which, and whether it went up. */ leap: { t: number; from: number; to: number; up: boolean } | null;
 }
 export interface Noise { x: number; y: number; z: number; t: number; by: Fighter; heard: boolean }
 export interface Shot { a: Pt; b: Pt; t: number; hit: boolean; by: Fighter; gun: GunId }
-export interface Kill { t: number; round: number; by: Fighter; who: Fighter; gun: GunId | Nade; head: boolean }
+interface Peek { at: Pt; see: Pt; from: number; until: number }
+export interface Kill { t: number; round: number; by: Fighter; who: Fighter; gun: GunId | Nade; head: boolean; /** Whether the victim was blinded by a flash. */ blind: boolean }
 /** Something worth a cheer: four or five kills in a round, or winning it alone against `n`. */
 export interface Feat { kind: '4K' | 'Ace' | 'Clutch'; by: Fighter; round: number; t: number; n: number }
 export interface Drop { x: number; y: number; z?: number; held: Held | null; kit: boolean; nade: Nade | null }
@@ -80,7 +81,7 @@ export class Match {
     this.arena = withDoors(ARENA.get(map)!); this.sides = sides; this.rng = rng; this.first = first ?? (rng() < 0.5 ? 0 : 1);
     sides.forEach((s, team) => s.players.forEach((p, slot) => this.f.push({
       p, team: team as 0 | 1, slot, x: 0, y: 0, z: 0, px: 0, py: 0, ang: 0, hp: 0, armor: 0, helmet: false, kit: false, main: null, side: full(GUNS.glock), gun: GUNS.glock, reload: 0, spray: 0, nades: [], thrown: new Set(), busy: 0, wait: 0, money: PAY.start, income: 0, bought: [], moving: false,
-      target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, leap: null, rotateAt: 0, rotateTo: null, k: 0, d: 0, dmg: 0, shift: { x: 0, y: 0 }, quiet: false, facing: 0, stalk: null, sized: null, cover: null, spooked: null, burn: 0 })));
+      target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, leap: null, rotateAt: 0, rotateTo: null, k: 0, d: 0, dmg: 0, shift: { x: 0, y: 0 }, quiet: false, facing: 0, stalk: null, sized: null, cover: null, spooked: null, burn: 0, peek: null })));
     this.startRound();
   }
   get round() { return this.log.length; }
@@ -105,7 +106,7 @@ export class Match {
       if (f.main) f.main = full(f.main.gun);
       f.side = full(f.side.gun); f.bought = []; f.income = 0; f.reload = 0; f.spray = 0;
       const s = f.team === atk ? a.atk : a.def, q = snap(a, { x: s.x + [0, 1.6, -1.6, 0.8, -0.8][f.slot], y: s.y + [0, -1.4, 1.2, 2.2, -2.2][f.slot], z: s.z });
-      Object.assign(f, { ...q, z: q.z ?? 0, px: q.x, py: q.y, hp: 100, thrown: new Set<number>(), busy: 0, wait: 0, target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, leap: null, rotateAt: 0, rotateTo: null, moving: false, quiet: false, stalk: null, sized: null, cover: null, spooked: null, burn: 0, shift: { x: (this.rng() - 0.5) * 4, y: (this.rng() - 0.5) * 4 }, ang: atan2(a.h / 2 - q.y, a.w / 2 - q.x) });
+      Object.assign(f, { ...q, z: q.z ?? 0, px: q.x, py: q.y, hp: 100, thrown: new Set<number>(), busy: 0, wait: 0, target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, leap: null, rotateAt: 0, rotateTo: null, moving: false, quiet: false, stalk: null, sized: null, cover: null, spooked: null, burn: 0, peek: null, shift: { x: (this.rng() - 0.5) * 4, y: (this.rng() - 0.5) * 4 }, ang: atan2(a.h / 2 - q.y, a.w / 2 - q.x) });
     }
     this.buy(0); this.buy(1);
     this.t = 0; this.clock = ROUND; this.phase = 'live'; this.winner = null; this.message = ''; this.go = false;
@@ -304,6 +305,7 @@ export class Match {
       if (up.some((x) => x !== f && x.team === f.team && dist(x, f) < 11)) f.react -= (this.stat(f, 'teamplay') - 60) * 0.003;
       const ear = this.heard[f.team].get(best);
       if (ear && this.t - ear.t < 1.2 && dist(f, best) < HEAR.open) f.react -= 0.12; // heard them coming
+      if (f.peek && best.blind > this.t) f.react -= 0.2; // stepping out behind a flash, gun up
     }
     f.target = best;
     if (best) this.seen[f.team].set(best, { x: best.x, y: best.y, z: best.z, t: this.t });
@@ -371,7 +373,7 @@ export class Match {
         const near = call ?? this.ear(f, 3); f.cover = near && dist(near, f) < 24 && clear(this.arena, f, near) && this.smart(f) ? this.hideout(f) : null;
         if (f.cover) return this.duck(f);
       }
-      if (f.nades.length && f.blind <= this.t && !f.reload && this.lob(f)) return;
+      if (f.nades.length && f.blind <= this.t && !f.reload && !(f.peek && this.t >= f.peek.from) && this.lob(f)) return;
     }
     this.travel(f, 1, true);
   }
@@ -481,7 +483,7 @@ export class Match {
       f.k++; this.pay(f, how in GUNS ? GUNS[how as GunId].reward : PAY.nade);
       if (e.team === this.tr) for (const x of this.f) if (x.team !== e.team) this.pay(x, PAY.teamKill);
     }
-    this.kills.push({ t: this.t, round: this.round, by: f, who: e, gun: how, head }); f.stalk = null;
+    this.kills.push({ t: this.t, round: this.round, by: f, who: e, gun: how, head, blind: e.blind > this.t }); f.stalk = null;
     if (f.team !== e.team) { const n = this.kills.filter((k) => k.round === this.round && k.by === f && k.who.team !== f.team).length; if (n > 3) this.feats.push({ kind: n > 4 ? 'Ace' : '4K', by: f, round: this.round, t: this.t, n }); }
     if (this.alive(e.team).length === 1) this.alone[e.team] = this.alive((1 - e.team) as 0 | 1).length;
     this.spill(e);
@@ -492,10 +494,10 @@ export class Match {
   private pay(f: Fighter, n: number) { const was = f.money; f.money = Math.min(PAY.max, f.money + n); f.income += f.money - was; }
 
   private travel(f: Fighter, speed: number, turn: boolean) {
-    const a = this.arena, goal = this.loot(f) ?? (f.team === this.attackers ? this.attack(f) : this.defend(f));
+    const a = this.arena, out = this.peeks(f), goal = out ?? this.loot(f) ?? (f.team === this.attackers ? this.attack(f) : this.defend(f));
     if (!goal) return;
     const d = dist(f, goal.at);
-    f.quiet = this.sneaks(f);
+    f.quiet = !out && this.sneaks(f);
     speed *= f.gun.pace * (f.quiet ? WALK : 1);
     if (d > 0.35) {
       const h = heading(a, f, goal.at), l = flat(f, h) || 1, move = Math.min(l, SPEED * speed * DT);
@@ -505,7 +507,7 @@ export class Match {
       if (ahead && !(this.phase === 'set' && f.team !== this.attackers && this.charge.t - this.t < 14)) { if (turn) f.ang = atan2(h.y - f.y, h.x - f.x); return; }
       if (here && dist(f, goal.at) < here.r + 1.5) return this.escape(f, here);
       this.walk(f, h, nx, ny);
-      if (turn) f.ang = atan2(h.y - f.y, h.x - f.x) || f.ang;
+      if (turn) f.ang = (out ? atan2(out.watch.y - f.y, out.watch.x - f.x) : atan2(h.y - f.y, h.x - f.x)) || f.ang;
     } else if (this.burning(f)) this.escape(f, this.burning(f)!);
     else if (turn) {
       // Hold the angle, unless a teammate has just called something in view.
@@ -515,6 +517,20 @@ export class Match {
     }
   }
 
+  /** Where to step out to for a look at a spot: the closest place with a view of it, or null when that is too far away or this player has something better to do. */
+  private view(f: Fighter, see: Pt): Pt | null {
+    const c = this.charge; if (f.hp <= 0 || f.blind > this.t || (c.by === f && (c.work > 0 || this.phase === 'live'))) return null;
+    return clear(this.arena, f, see) ? { x: f.x, y: f.y, z: f.z } : this.nearest(f, (q) => dist(q, see) > 2.5 && clear(this.arena, q, see), 9)?.at(-1) ?? null;
+  }
+  /** A flash is only worth something if somebody uses it. Whoever threw it steps out just as it goes off, and so does the closest teammate when attacking. */
+  private followUp(f: Fighter, see: Pt, lands: number, until: number) {
+    const mate = f.team === this.attackers ? this.alive(f.team).filter((x) => x !== f && !x.target && dist(x, f) < 8).sort((p, q) => dist(p, f) - dist(q, f))[0] : undefined;
+    for (const x of [f, mate]) if (x) { const old = x.peek && this.t < x.peek.until && clear(this.arena, x.peek.at, see) ? x.peek.at : null, at = old && x.hp > 0 && x.blind <= this.t ? old : this.view(x, see); if (at) x.peek = { at, see: { x: see.x, y: see.y, z: see.z ?? 0 }, from: Math.min(lands, lands + 0.1 - walkDist(this.arena, x, at) / (SPEED * x.gun.pace)), until }; }
+  }
+  private peeks(f: Fighter): { at: Pt; watch: Pt } | null {
+    const p = f.peek; if (!p || this.t < p.from) return null;
+    if (this.t > p.until || f.blind > this.t || this.burning(f)) { f.peek = null; return null; } return { at: p.at, watch: p.see };
+  }
   /** Someone with only a pistol goes for a dropped rifle nearby; a defuser without a kit goes for a kit. */
   private loot(f: Fighter): { at: Pt; watch?: Pt } | null {
     const c = this.charge, kit = this.phase === 'set' && f.team !== this.attackers && !f.kit && c.by !== f && c.t - this.t > 12;
@@ -618,7 +634,7 @@ export class Match {
     if (attacking && c.state === 'set' && c.work > 0.4 && dist(f, c) > 4 && dist(f, c) < REACH && this.throwable(f, c)) { const k = (keep ? (['molotov', 'he', 'flash'] as const) : (['molotov', 'he'] as const)).find((q) => has(q) && !this.taken(f.team, q, c, 2)); if (k) return this.toss(f, k, c); }
     if (keep) return false;
     if (fresh) {
-      const d = dist(f, fresh), k = (['flash', 'he', 'molotov'] as const).find((q) => spare(q) && !this.taken(f.team, q, fresh, 3));
+      const d = dist(f, fresh), k = (['flash', 'he', 'molotov'] as const).find((q) => spare(q) && !this.taken(f.team, q, fresh, 3) && (q !== 'flash' || (d > 4 && d < 17 && this.throwable(f, fresh) && !!this.view(f, fresh))));
       if (k && d > (k === 'flash' ? 4 : 5) && d < 17 && this.throwable(f, fresh) && five.every((x) => k === 'flash' || dist(x, fresh) > 3.6)) return this.toss(f, k, fresh);
     }
     if (attacking && this.phase === 'live' && this.go) {
@@ -649,11 +665,12 @@ export class Match {
     const to = snap(this.arena, { x: at.x + cos(turn) * off, y: at.y + sin(turn) * off, z: at.z });
     this.aims.push({ team: f.team, kind, at: { x: at.x, y: at.y, z: at.z ?? 0 }, until: this.t + 0.45 + d * 0.035 + (kind === 'smoke' ? 7 + skill * 0.08 : kind === 'molotov' ? FIRE[f.team === this.tr ? 'atk' : 'def'].lasts : 2.5) });
     this.air.push({ kind, from: { x: f.x, y: f.y, z: f.z }, to, t0: this.t, t1: this.t + 0.45 + d * 0.035, by: f, skill });
-    f.busy = this.t + 0.4; f.ang = atan2(at.y - f.y, at.x - f.x); this.lastThrow[f.team] = this.t;
+    f.busy = this.t + (kind === 'flash' ? 0.25 : 0.4); f.ang = atan2(at.y - f.y, at.x - f.x); this.lastThrow[f.team] = this.t;
+    if (kind === 'flash') { const lands = this.t + 0.45 + d * 0.035, foe = this.lastCall(f); this.followUp(f, foe && this.t - foe.t < 4 && dist(foe, at) < 6 ? foe : at, lands, lands + 1.8); }
     return true;
   }
   private land({ kind, to, by, skill }: Flying) {
-    this.blasts.push({ kind, x: to.x, y: to.y, z: to.z ?? 0, t: this.t });
+    this.blasts.push({ kind, x: to.x, y: to.y, z: to.z ?? 0, t: this.t }); let hit = null as Fighter | null;
     if (kind === 'smoke') {
       this.smokes.push({ ...to, t: this.t, until: this.t + 7 + skill * 0.08 });
       this.fires = this.fires.filter((s) => dist(s, to) > SMOKE_R + 1); // smoke puts fire out
@@ -665,9 +682,11 @@ export class Match {
       if (kind === 'he') { if (d < BLAST.r && !ally) { const raw = BLAST.dmg * exp(-4.5 * (d / BLAST.r) * (d / BLAST.r)), dmg = e.armor ? raw * BLAST.armour : raw; if (e.armor) e.armor = Math.max(0, e.armor - (raw - dmg) * 0.5); this.hurt(e, dmg, by, 'he', false); } continue; }
       // A flash blinds anyone who can see it: longest up close and looking at it, briefly from behind.
       if (d > FLASH_R || e === by || (ally ? this.rng() < 0.8 + skill * 0.0015 : this.rng() > skill * 0.0102 - 0.02)) continue;
-      const turned = this.away(e, to), secs = Math.max(1, skill * 0.075 - 0.6) * (1 - d / 20) * (turned < 1.2 ? 1 : turned < 2 ? 0.55 : 0.2);
-      if (secs > 0.3) { e.blind = Math.max(e.blind, this.t + secs); e.target = null; e.stalk = null; }
+      const turned = this.away(e, to), secs = Math.max(1.6, skill * 0.075 - 0.1) * (1 - d / 24) * (turned < 1.2 ? 1 : turned < 2 ? 0.6 : 0.25);
+      if (secs > 0.3) { e.blind = Math.max(e.blind, this.t + secs); e.target = null; e.stalk = null; if (!ally && (!hit || e.blind > hit.blind)) hit = e; }
     }
+    // Somebody is blind: go for them while it lasts.
+    if (hit && by.hp > 0) this.followUp(by, hit, this.t, Math.min(hit.blind, this.t + 3));
   }
 
   /** Who can finish the defuse first, how long it takes them, and the kit to fetch on the way if that saves time. */

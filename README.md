@@ -8,6 +8,7 @@ Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke and 
 
 - **Your squad:** a new manager names a squad and its first six players, and picks their countries. No two players share a nickname or a full name.
 - **Matches between managers:** play anyone's squad at any time, also when they are offline. The game server plays the match with the tactics both have saved, both can watch it, and it moves ratings, money and training.
+- **Tiers:** every new squad starts in the Neighborhood, below Tier 4, and climbs with its rating: Tier 4 starts at 1100, Tier 3 at 1200, Tier 2 at 1300, Tier 1 at 1450 and Tier S at 1600. A squad that falls below a start drops again.
 - **Market:** managers sell players to each other, and once a week each can bring in a new one.
 - **Practice:** a league of 47 computer teams in six tiers, with a cup. Players learn there too, but only for practice. It has a rating of its own, brings no money, and can be started over at any time.
 - **Live matches:** a 2D simulation seen from above, with line of sight, sound, recoil, reloading, dropped weapons, smokes, flashes, fire and a bomb.
@@ -15,8 +16,10 @@ Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke and 
 - **Tactics editor:** draw routes, holding spots, grenades, and what happens after the plant, for the Terrorist and Counter-Terrorist sides and for eco rounds, then test them live.
 - **Auto tactics:** picks a plan every round from your results, and from what it has seen of the opponent.
 - **Four built-in maps**, each measured to be fair to both sides, and a **map editor** to build your own: up to three floors joined by stairs, high ground with ramps and ways underneath it, walls that players can walk under, boxes that players jump onto to get up, edges they can jump down from, windows they can climb through, materials for floors and walls, doors and windows, about 40 objects of any size, and a picture to trace. Closed doors stay shut until a player pushes them open. It can also check whether a map is fair.
+- **Languages:** English and Brazilian Portuguese, chosen when creating an account or later under Settings, and kept with the account. English is the default.
 - **Accounts.** Admins can make others admin, give a new password to someone who forgot theirs, and block players.
-- **Published maps:** players publish the maps they build, and an admin accepts or rejects each one. Accepted maps are played in everyone's matches, either with their maker's name on them or as official maps, which look just like the built-in ones. All others stay with their maker, for training. Admins also switch maps on and off, and can edit or delete the official ones. A deleted map can be brought back. Dragging the maps on the Maps page changes their order for everyone.
+- **Wiping the game:** the first account can delete every other account and all squads, matches, tactics and player maps, under Admin, Players. It asks for the password, and saves a backup in `data/backups` first. The first account and the official maps stay.
+- **Published maps:** players publish the maps they build, and an admin accepts or rejects each one. Accepted maps are played in everyone's matches, either with their maker's name on them or as official maps, which look just like the built-in ones. All others stay with their maker, for training. Admins also switch maps on and off, and can edit or delete the official ones. A deleted map can be brought back, or deleted for good. Dragging the maps on the Maps page changes their order for everyone.
 - **Ranking:** the best squads and players of all managers, and of your practice league.
 - **Statistics:** numbers for every plan, practice runs, and a full report after each match.
 
@@ -37,6 +40,8 @@ To build it and serve the result on your own computer:
 npm run build
 node serve.mjs dist 4320
 ```
+
+To keep a game running for players while you work on the source, publish it to a folder of its own. `node publish.mjs` copies the build to `live/`, together with the server and match code it belongs to, and `node serve.mjs live 4320` runs from that copy alone. Stop the server before you publish, and start it again afterwards.
 
 Create your administrator account before opening registration to others.
 
@@ -73,7 +78,7 @@ For the existing server with the three published versions of Dust2, Inferno and 
 | --- | --- |
 | `src/engine/match.ts` | The match simulation |
 | `src/engine/career.ts` | Tactics, practice league, player values and saves |
-| `src/engine/club.ts` | Rules between managers: pay, ratings, limits and prices |
+| `src/engine/club.ts` | Rules between managers: pay, ratings, tiers, limits and prices |
 | `src/engine/versus.ts` | Matches between managers, and playing them again |
 | `server/clubs.ts`, `server/referee.ts` | Squads, matches and the market on the game server |
 | `src/engine/ranking.ts` | Ranking of teams and players |
@@ -83,6 +88,8 @@ For the existing server with the three published versions of Dust2, Inferno and 
 | `src/engine/props.ts`, `src/engine/starters.ts` | Map objects and materials, and the maps to start from |
 | `src/scene.ts`, `src/boom.ts`, `src/art.ts`, `src/mapart.ts`, `src/propart.ts` | Drawing |
 | `serve.mjs`, `server/api.ts` | The game server, and what it answers |
+| `publish.mjs`, `server/rev.ts` | Copies the build and its server code to `live/`, and tells versions of the match code apart |
 | `server/db.ts`, `server/accounts.ts`, `server/maps.ts` | The database, accounts and careers, and published maps |
+| `src/i18n.ts`, `src/pt.ts` | The languages. Every text on the screens goes through `tr`, and every new text needs a line in `src/pt.ts`: `tests/i18n.test.ts` lists the missing ones |
 | `src/net.ts`, `src/cloud.ts`, `src/community.ts`, `src/engine/share.ts` | Talking to the server, saving careers, and publishing maps |
 | `src/main.ts`, `src/account.ts`, `src/admin.ts`, `src/tactics.ts`, `src/mappage.ts`, `src/mapeditor.ts`, `src/market.ts`, `src/ranking.ts`, `src/rivals.ts` | Screens |

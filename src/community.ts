@@ -28,6 +28,8 @@ export const known = (c: C.Career, id: string): number | string => { const pub =
 export const change = (id: number | string, map: ArenaDef, seen: string) => ask<{ mark: string }>('admin/change', { id, map, mark: seen });
 export const remove = (id: number | string) => ask<AdminList>('admin/remove', { id });
 export const restore = (id: string, original = false) => ask<AdminList>('admin/restore', { id, original });
+export const erase = (id: number | string) => ask<AdminList>('admin/erase', { id });
+export const wipe = (password: string) => ask('admin/wipe', { password });
 export const arrange = (ids: (number | string)[]) => ask('admin/order', { ids });
 export { mark };
 export const turn = (id: number | string, on: boolean) => ask<AdminList>('admin/turn', { id, on });

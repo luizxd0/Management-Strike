@@ -1,4 +1,5 @@
 // The match view: camera, soldiers, light and particles. Reads the simulation, never changes it.
+import { tr } from './i18n.ts';
 import { Boom } from './boom.ts';
 import { isOpen, sight, type Pt } from './engine/maps.ts';
 import { FIRE_R, FLASH_R, SMOKE_R, PLANT, DEFUSE, LEAP, SWING, inHand, type Blast, type Fighter, type Kill, type Match, type Shot } from './engine/match.ts';
@@ -229,7 +230,7 @@ export class Scene {
     g.globalAlpha = 1;
     const tags: { x: number; y: number; w: number }[] = [];
     for (const f of m.f.filter((q) => q.hp > 0).sort((a, b) => b.y - a.y)) {
-      const p = at(f), t = `${f.slot + 1} ${f.p.nick}${f.z === 1 ? ' ▼' : f.z === 2 ? ' ▲' : ''}`, arm = this.labels ? (f.blind > m.t ? 'Blinded' : f.reload ? 'Reloading' : f.gun.name) : f.blind > m.t ? 'Blinded' : '', nw = g.measureText(t).width, tw = nw + (arm ? g.measureText(arm).width + 6 : 0) + 9; let y = p.y - 35;
+      const p = at(f), t = `${f.slot + 1} ${f.p.nick}${f.z === 1 ? ' ▼' : f.z === 2 ? ' ▲' : ''}`, arm = this.labels ? (f.blind > m.t ? tr('Blinded') : f.reload ? tr('Reloading') : tr(f.gun.name)) : f.blind > m.t ? tr('Blinded') : '', nw = g.measureText(t).width, tw = nw + (arm ? g.measureText(arm).width + 6 : 0) + 9; let y = p.y - 35;
       // Stack the names of players standing together instead of printing them over each other.
       for (let i = 0; i < 5; i++) { const hit = tags.find((q) => Math.abs(q.x - p.x) < (q.w + tw) / 2 && Math.abs(q.y - y) < f0 + 5); if (!hit) break; y = hit.y - f0 - 5.5; }
       tags.push({ x: p.x, y, w: tw }); g.globalAlpha = this.hid(f.x, f.y, f.z) ? 0.5 : 1; g.fillStyle = 'rgba(14,15,24,.78)'; round(g, p.x - tw / 2, y, tw, f0 + 4, 3); g.fill(); if (f.team === 0) { g.strokeStyle = '#f0b83f'; g.lineWidth = 1.6; g.stroke(); } g.textAlign = 'left'; g.fillStyle = tint(col[f.team], 0.6); g.fillText(t, p.x - tw / 2 + 4.5, y + (f0 + 5) / 2); if (arm) { g.fillStyle = f.blind > m.t ? '#ffffff' : f.reload ? '#ffb84d' : '#e8eaf2'; g.fillText(arm, p.x - tw / 2 + nw + 10.5, y + (f0 + 5) / 2); } g.textAlign = 'center';

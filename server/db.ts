@@ -46,6 +46,10 @@ const STEPS: (string | ((db: DatabaseSync) => void))[] = [`
   CREATE TABLE altered (map TEXT PRIMARY KEY, data TEXT, mark TEXT, gone INTEGER NOT NULL DEFAULT 0) STRICT;
 `, `
   CREATE TABLE map_order (map TEXT PRIMARY KEY, place INTEGER NOT NULL) STRICT;
+`, `
+  ALTER TABLE clubs ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0;
+`, `
+  ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'en';
 `];
 
 export function openDb(dir: string) {
@@ -54,6 +58,8 @@ export function openDb(dir: string) {
   for (let v = Number(db.prepare('PRAGMA user_version').get()!.user_version); v < STEPS.length; v++) { const s = STEPS[v]; db.exec('BEGIN'); if (typeof s === 'string') db.exec(s); else s(db); db.exec(`PRAGMA user_version = ${v + 1}; COMMIT`); }
   return db;
 }
+/** A copy that is never cleaned up, made before something that cannot be undone. */
+export async function copyBefore(db: Db, dir: string, what: string) { const to = join(dir, 'backups'); mkdirSync(to, { recursive: true }); await backup(db, join(to, `before-${what}-${Date.now()}.db`)); }
 export type Db = ReturnType<typeof openDb>;
 
 /** Keeps a copy of the database for each of the last seven days it was used. */

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -7,10 +7,13 @@ import { gzipSync } from 'node:zlib';
 import { accountStore } from '../server/accounts.ts';
 import { clubStore } from '../server/clubs.ts';
 import { openDb, type Db } from '../server/db.ts';
+import { mapStore } from '../server/maps.ts';
+import { rev } from '../server/rev.ts';
 import { referee, tidy, type Entrant, type Job, type Outcome } from '../server/referee.ts';
 import * as C from '../src/engine/career.ts';
 import { FIRST, ROOKIE_EVERY, START, chance, pay, priceRange, swing } from '../src/engine/club.ts';
 import * as X from '../src/engine/exact.ts';
+import { BUILT } from '../src/engine/maps.ts';
 import { oneFloor } from '../src/engine/starters.ts';
 import { bare, mark } from '../src/engine/share.ts';
 import { ROLES, overall, rngFrom } from '../src/engine/types.ts';
@@ -43,6 +46,22 @@ test('a match between managers moves ratings, money and skills, for both and onl
   assert.deepEqual(clubs.ranking().map((e) => [e.by, e.team.rating]), [['Ann', 1016], ['Dan', 1000], ['Bob', 984]]); assert.ok(!JSON.stringify([clubs.ranking(), clubs.rivals(a), clubs.market(a)]).includes(a), 'no account numbers'); await assert.rejects(clubs.challenge(a, A.id, ''), /yourself|gone/); await assert.rejects(clubs.challenge(a, 999, ''), /gone/);
   // Two at once: the squads stand still while a match is played.
   t.now += 9e7; const two = await Promise.allSettled([clubs.challenge(a, bid, ''), clubs.challenge(b, club.id, ''), (async () => clubs.release(a, club.players[5].id))()]); assert.deepEqual(two.map((x) => x.status), ['fulfilled', 'rejected', 'rejected']); assert.equal(db.prepare('SELECT count(*) n FROM matches').get()!.n, 2); assert.equal(B.rating, 1000);
+});
+test('past matches say which map was played, also when it was renamed or deleted', async () => {
+  const db = openDb(dir()); open.push(db); const people = accountStore(db), [a, b] = [(await people.register('Ann', PASS)).user.id, (await people.register('Bob', PASS)).user.id], s = mapStore(db); let on = 'dust2';
+  const clubs = clubStore(db, s.shared, async (j) => ({ map: on, score: [13, 7], players: j.teams.flatMap((t) => t.players.map((p) => ({ id: p.id, k: 1, d: 1 }))), replay: {} as any })); for (const u of [a, b]) clubs.create(u, { name: 'Squad', tag: 'abc', color: '#1f5fa8', players: clubs.ideas() });
+  const { mark: _m, ...def } = { ...structuredClone(BUILT[1]), name: 'Yard', mark: '' }, sent = s.publish(a, { key: '00000000-0000-4000-8000-000000000001', map: def }); s.decide(sent.id, true, '', sent.sent, true);
+  const foe = clubs.view(b)!.id, names = () => clubs.view(a)!.matches.map((m) => m.mapName); await clubs.challenge(a, foe, ''); on = `pub:${sent.id}`; await clubs.challenge(a, foe, ''); on = 'pub:99'; await clubs.challenge(a, foe, ''); assert.deepEqual(names(), ['Deleted map', 'Yard', 'Dust2']);
+  s.remove(sent.id); const { open: _o, ...dust } = structuredClone(BUILT[0]); s.change('dust2', { ...dust, name: 'Dust2 Night' }, mark(BUILT[0])); assert.deepEqual(names(), ['Deleted map', 'Yard', 'Dust2 Night']); s.remove('dust2'); assert.equal(names()[2], 'Dust2 Night');
+});
+test('clearing your match history leaves the other manager theirs, and changes nothing else', async () => {
+  const { db, clubs, ids: [a, b, z], make } = await town('Ann', 'Bob', 'Cid'); for (const i of [a, b, z]) make(i); const of = (u: string) => clubs.view(u)!, left = () => Number(db.prepare('SELECT count(*) n FROM matches').get()!.n), sum = (u: string) => { const { matches: _, ...k } = of(u); return k; };
+  const { id } = await clubs.challenge(a, of(b).id, ''); await clubs.challenge(z, of(a).id, ''); await clubs.challenge(b, of(z).id, ''); const was = sum(a);
+  assert.deepEqual(clubs.clear(a).matches, []); assert.deepEqual(sum(a), was); assert.deepEqual([of(b).matches.length, of(z).matches.length, left()], [2, 2, 3]); assert.ok(clubs.match(b, id));
+  await clubs.challenge(b, of(a).id, ''); assert.equal(of(a).matches.length, 1, 'new matches show up again'); clubs.clear(b); assert.deepEqual([of(a).matches.length, of(b).matches.length, of(z).matches.length, left()], [1, 0, 2, 3], 'what nobody lists any more is deleted'); assert.throws(() => clubs.clear('nobody'));
+});
+test('a copy of the match code has the same version, until something in it changes', () => {
+  const d = dir(); cpSync(join(import.meta.dirname, '../src/engine'), d, { recursive: true }); assert.equal(rev(d), rev()); writeFileSync(join(d, 'gear.ts'), readFileSync(join(d, 'gear.ts'), 'utf8') + ' '); assert.notEqual(rev(d), rev());
 });
 test('there is no limit on matches in a day', async () => {
   const { clubs, ids: [a, b], make } = await town('Ann', 'Bob'); make(a); const B = make(b); for (let i = 0; i < 14; i++) await clubs.challenge(a, B.id, ''); assert.equal(clubs.view(a)!.won, 14); assert.equal(clubs.view(b)!.lost, 14);
@@ -92,7 +111,7 @@ test('ratings and pay make sense', () => {
 test('squads from before the game server kept them move over with their players', async () => {
   const d = dir(), db = openDb(d), people = accountStore(db), { user } = await people.register('Ann', PASS), other = (await people.register('Bob', PASS)).user, c = C.newCareer('Harbour', 'HBR', '#1f5fa8', 5), five = C.squad(c, C.mine(c)), old = JSON.parse(JSON.stringify(c)); old.free = []; old.teams[old.me].money = 99; people.keep(user.id, 0, 'x', pack(old)); people.keep(other.id, 0, 'x', pack({ ...old, teams: old.teams.map((t: any) => ({ ...t, name: 'Copy' })) }));
   // Back to how the tables were.
-  db.exec('DROP TABLE map_order; DROP TABLE altered; DROP TABLE matches; DROP TABLE players; DROP TABLE clubs; ALTER TABLE careers ADD COLUMN ranked TEXT; CREATE TABLE names (kind TEXT, same TEXT, user TEXT); PRAGMA user_version = 4'); db.close();
+  db.exec('DROP TABLE map_order; DROP TABLE altered; DROP TABLE matches; DROP TABLE players; DROP TABLE clubs; ALTER TABLE careers ADD COLUMN ranked TEXT; CREATE TABLE names (kind TEXT, same TEXT, user TEXT); ALTER TABLE users DROP COLUMN lang; PRAGMA user_version = 4'); db.close();
   const now = openDb(d); open.push(now); const clubs = clubStore(now, () => none), k = clubs.view(user.id)!; assert.deepEqual([k.name, k.tag, k.money, k.players.length, k.fresh], ['Harbour', 'HBR', START.money, 5, true]); assert.deepEqual(k.players.map(({ nick, name, stats, potential, face }) => ({ nick, name, stats, potential, face })), five.map((p) => ({ nick: p.nick, name: p.name, stats: p.stats, potential: p.potential, face: p.id }))); assert.ok(clubs.view(other.id)!.players[0].nick.endsWith(' 2'), 'names stay unique');
   assert.equal(clubs.rookie(user.id, { nick: 'Sixth', name: 'Sixth Man', country: 'BRA', role: 'Entry' }).players.length, 6, 'the sixth can join at once'); assert.ok(accountStore(now).career(user.id).career);
 });

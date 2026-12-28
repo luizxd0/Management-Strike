@@ -1,4 +1,5 @@
 // The Maps page: what is played in matches, and the maps you made.
+import { local, tr } from './i18n.ts';
 import { ARENA, ARENAS, TRAINING, pool, problems, type ArenaDef } from './engine/maps.ts';
 import { mark } from './engine/share.ts';
 import { me } from './account.ts';
@@ -11,20 +12,20 @@ import { btn, h, head, toast, type Ctx, type Kid } from './ui.ts';
 
 let asked = 0, lifted = false;
 const picture = (a: ArenaDef) => fitMap(h('canvas', { width: 480, height: 300, 'aria-hidden': 'true' }), ARENA.has(a.id) ? mapImage(ARENA.get(a.id)!) : paintMap(a));
-export const pill = (text: string, kind = '') => h('span', { class: `pill ${kind}` }, text), told = (e: unknown) => toast(e instanceof Error ? e.message : 'That did not work.');
+export const pill = (text: string, kind = '') => h('span', { class: `pill ${kind}` }, text), told = (e: unknown) => toast(e instanceof Error ? e.message : tr('That did not work.'));
 /** The whole map, as large as the window allows. */
-const large = (a: ArenaDef) => { const c = paintMap(a); c.setAttribute('aria-label', a.name); const box = h('dialog', { class: 'large', onclick: () => box.close(), onclose: () => box.remove() }, c, h('p', {}, a.name, h('small', { class: 'soft' }, ' Click to close.'))); document.body.append(box); box.showModal(); };
-export const look = (a: ArenaDef) => h('button', { type: 'button', class: 'look', title: 'See it large', 'aria-label': `See ${a.name} large`, onclick: () => large(a) }, picture(a));
+const large = (a: ArenaDef) => { const c = paintMap(a); c.setAttribute('aria-label', a.name); const box = h('dialog', { class: 'large', onclick: () => box.close(), onclose: () => box.remove() }, c, h('p', {}, a.name, h('small', { class: 'soft' }, tr(' Click to close.')))); document.body.append(box); box.showModal(); };
+export const look = (a: ArenaDef) => h('button', { type: 'button', class: 'look', title: tr('See it large'), 'aria-label': tr`See ${a.name} large`, onclick: () => large(a) }, picture(a));
 
 /** Where one of your maps stands: a word for it, what that means, and what you can do. */
 function standing(m: C.OwnMap): { pill: Node; text: string; can?: 'publish' | 'withdraw' } {
-  const bad = problems(m)[0], s = m.key ? S.sent.get(m.key) : undefined; if (bad) return { pill: pill('Not ready'), text: bad };
-  if (!s) return { pill: pill('Training'), text: 'Only you can see it, to train on in Tactics. Publish it to have it in matches.', can: 'publish' };
-  const now = mark(m), old = s.mark ? ' The earlier version stays in matches.' : ' Until then you can train on it.';
-  if (s.state === 'waiting') return { pill: pill('Waiting', 'gold'), text: `An admin will look at it.${old}${s.sent !== now ? ' You have changed it since.' : ''}`, can: s.sent !== now ? 'publish' : 'withdraw' };
-  if (s.state === 'rejected') return { pill: pill('Rejected', 'red'), text: `${s.note || 'An admin turned it down.'} You can still train on it.${s.sent === now ? ' Change it to publish it again.' : ''}`, can: s.sent === now ? undefined : 'publish' };
-  if (s.mark !== now) return { pill: pill('Changed', 'gold'), text: 'The version an admin accepted is in matches. Publish again to replace it.', can: 'publish' };
-  return s.on ? { pill: pill('In matches', 'green'), text: 'Every player can get it in matches.' } : { pill: pill('Switched off'), text: 'It was accepted, but an admin switched it off. You can train on it.' };
+  const bad = problems(m)[0], s = m.key ? S.sent.get(m.key) : undefined; if (bad) return { pill: pill(tr('Not ready')), text: local(bad) };
+  if (!s) return { pill: pill(tr('Training')), text: tr('Only you can see it, to train on in Tactics. Publish it to have it in matches.'), can: 'publish' };
+  const now = mark(m), old = s.mark ? tr(' The earlier version stays in matches.') : tr(' Until then you can train on it.');
+  if (s.state === 'waiting') return { pill: pill(tr('Waiting'), 'gold'), text: tr`An admin will look at it.${old}${s.sent !== now ? tr(' You have changed it since.') : ''}`, can: s.sent !== now ? 'publish' : 'withdraw' };
+  if (s.state === 'rejected') return { pill: pill(tr('Rejected'), 'red'), text: tr`${local(s.note) || tr('An admin turned it down.')} You can still train on it.${s.sent === now ? tr(' Change it to publish it again.') : ''}`, can: s.sent === now ? undefined : 'publish' };
+  if (s.mark !== now) return { pill: pill(tr('Changed'), 'gold'), text: tr('The version an admin accepted is in matches. Publish again to replace it.'), can: 'publish' };
+  return s.on ? { pill: pill(tr('In matches'), 'green'), text: tr('Every player can get it in matches.') } : { pill: pill(tr('Switched off')), text: tr('It was accepted, but an admin switched it off. You can train on it.') };
 }
 
 function downloadMap(m: C.OwnMap) {
@@ -74,24 +75,24 @@ export function mapsPage(x: Ctx): Kid {
   const act = async (fn: () => Promise<unknown>, done: string) => { try { await fn(); await S.refresh(c); toast(done); } catch (e) { told(e); } x.save(); asked = Date.now(); x.show(); };
   const others = pool().filter((a) => !own.has(a.id)), off = ARENAS.filter((a) => (!a.custom || C.official.has(a.id)) && TRAINING.has(a.id));
   /** Admins change and delete the game's own maps right here. */
-  const rule = (a: ArenaDef, on: boolean) => me?.admin && (!a.custom || C.official.has(a.id)) && [btn('Edit', () => { editLive(a, S.known(c, a.id)); x.show(); }, { 'aria-label': `Edit ${a.name}`, title: 'Changes this map for every player' }), btn('Delete', () => { if (confirm(gone(a.name, !a.custom))) void act(() => S.remove(S.known(c, a.id)), `${a.name} is deleted.`); }, { 'aria-label': `Delete ${a.name}`, disabled: on && pool().length <= 3, title: on && pool().length <= 3 ? 'At least three maps have to stay in matches' : undefined })];
+  const rule = (a: ArenaDef, on: boolean) => me?.admin && (!a.custom || C.official.has(a.id)) && [btn(tr('Edit'), () => { editLive(a, S.known(c, a.id)); x.show(); }, { 'aria-label': tr`Edit ${a.name}`, title: tr('Changes this map for every player') }), btn(tr('Delete'), () => { if (confirm(gone(a.name, !a.custom))) void act(() => S.remove(S.known(c, a.id)), tr`${a.name} is deleted.`); }, { 'aria-label': tr`Delete ${a.name}`, disabled: on && pool().length <= 3, title: on && pool().length <= 3 ? tr('At least three maps have to stay in matches') : undefined })];
   // Admins have more buttons on a card, so this one is short for them.
-  const duplicate = (a: ArenaDef) => btn(me?.admin ? 'Copy' : 'Copy and edit', () => copy(a), { title: 'Makes a copy of your own to change', 'aria-label': `Copy ${a.name} and edit the copy` });
-  const inOrder = (grid: HTMLElement) => (me?.admin ? sortable(grid, (ids) => act(() => S.arrange(ids.map((id) => S.known(c, id))), 'Every player sees this order now.')) : grid);
-  return h('div', { class: 'maplist' }, head('Maps', 'Matches are played on the maps below. Your own maps are for training, until an admin accepts them.', btn('New map', () => start(oneFloor(`map:${c.nextId++}`)), { class: 'go' })),
-    h('h2', {}, 'In matches'), !!me?.admin && h('p', { class: 'soft' }, 'Drag the maps to change their order for every player.'), inOrder(h('div', { class: `maps ${me?.admin ? 'sortable' : ''}` }, others.map((a) => h('div', { class: 'card mapcard', 'data-id': a.id }, look(a), h('div', { class: 'named' }, h('b', {}, a.name), !!me?.admin && h('button', { type: 'button', class: 'grip', title: 'Drag to move. The left and right arrow keys work too.', 'aria-label': `Move ${a.name}` })), 'by' in a && !!a.by && h('small', {}, `Made by ${a.by}`), h('div', { class: 'row' }, rule(a, true), duplicate(a)))))),
-    off.length > 0 && [h('h2', {}, 'Switched off by an admin'), h('p', { class: 'soft' }, 'Not in matches now. You can still train on them.'), h('div', { class: 'maps' }, off.map((a) => h('div', { class: 'card mapcard dim' }, look(a), h('b', {}, a.name), h('div', { class: 'row' }, rule(a, false), duplicate(a)))))],
-    h('h2', {}, 'Your maps'), yours.length ? h('div', { class: 'maps' }, yours.map((m) => {
+  const duplicate = (a: ArenaDef) => btn(me?.admin ? tr('Copy') : tr('Copy and edit'), () => copy(a), { title: tr('Makes a copy of your own to change'), 'aria-label': tr`Copy ${a.name} and edit the copy` });
+  const inOrder = (grid: HTMLElement) => (me?.admin ? sortable(grid, (ids) => act(() => S.arrange(ids.map((id) => S.known(c, id))), tr('Every player sees this order now.'))) : grid);
+  return h('div', { class: 'maplist' }, head(tr('Maps'), tr('Matches are played on the maps below. Your own maps are for training, until an admin accepts them.'), btn(tr('New map'), () => start({ ...oneFloor(`map:${c.nextId++}`), name: tr('New map'), about: tr('A map of your own.') }), { class: 'go' })),
+    h('h2', {}, tr('In matches')), !!me?.admin && h('p', { class: 'soft' }, tr('Drag the maps to change their order for every player.')), inOrder(h('div', { class: `maps ${me?.admin ? 'sortable' : ''}` }, others.map((a) => h('div', { class: 'card mapcard', 'data-id': a.id }, look(a), h('div', { class: 'named' }, h('b', {}, a.name), !!me?.admin && h('button', { type: 'button', class: 'grip', title: tr('Drag to move. The left and right arrow keys work too.'), 'aria-label': tr`Move ${a.name}` })), 'by' in a && !!a.by && h('small', {}, tr`Made by ${a.by}`), h('div', { class: 'row' }, rule(a, true), duplicate(a)))))),
+    off.length > 0 && [h('h2', {}, tr('Switched off by an admin')), h('p', { class: 'soft' }, tr('Not in matches now. You can still train on them.')), h('div', { class: 'maps' }, off.map((a) => h('div', { class: 'card mapcard dim' }, look(a), h('b', {}, a.name), h('div', { class: 'row' }, rule(a, false), duplicate(a)))))],
+    h('h2', {}, tr('Your maps')), yours.length ? h('div', { class: 'maps' }, yours.map((m) => {
       const s = standing(m), again = m.key && S.sent.has(m.key);
-      return h('div', { class: 'card mapcard mine' }, look(m), h('div', { class: 'named' }, h('b', {}, m.name), s.pill), h('small', {}, s.text), h('div', { class: 'row' }, btn('Edit', () => { edit(m); x.show(); }),
-        s.can === 'publish' && btn(again ? 'Publish again' : 'Publish', () => { if (confirm(`Send ${m.name} to the admins? If they accept it, every player gets it, with your player name (${me?.name}) on it. They can also make it an official map, which names nobody and leaves your list.`)) void act(() => S.publish(m), `${m.name} is waiting for an admin.`); }, { class: 'go' }),
-        s.can === 'withdraw' && btn('Take back', () => void act(() => S.withdraw(m), `${m.name} is yours alone again.`)), btn('Copy', () => copy(m)), btn('Save as file', () => downloadMap(m)),
-        btn('Delete', () => { if (!confirm(`Delete ${m.name} and its tactics?`)) return; if (s.can === 'withdraw') void S.withdraw(m).catch(() => {}); C.deleteMap(c, m.id); forgetMap(m.id); x.save(); x.show(); })));
-    })) : h('p', { class: 'soft' }, 'None yet. Start a new one, or copy a map from above and change it.'));
+      return h('div', { class: 'card mapcard mine' }, look(m), h('div', { class: 'named' }, h('b', {}, m.name), s.pill), h('small', {}, s.text), h('div', { class: 'row' }, btn(tr('Edit'), () => { edit(m); x.show(); }),
+        s.can === 'publish' && btn(again ? tr('Publish again') : tr('Publish'), () => { if (confirm(tr`Send ${m.name} to the admins? If they accept it, every player gets it, with your player name (${me?.name}) on it. They can also make it an official map, which names nobody and leaves your list.`)) void act(() => S.publish(m), tr`${m.name} is waiting for an admin.`); }, { class: 'go' }),
+        s.can === 'withdraw' && btn(tr('Take back'), () => void act(() => S.withdraw(m), tr`${m.name} is yours alone again.`)), btn(tr('Copy'), () => copy(m)), btn(tr('Save as file'), () => downloadMap(m)),
+        btn(tr('Delete'), () => { if (!confirm(tr`Delete ${m.name} and its tactics?`)) return; if (s.can === 'withdraw') void S.withdraw(m).catch(() => {}); C.deleteMap(c, m.id); forgetMap(m.id); x.save(); x.show(); })));
+    })) : h('p', { class: 'soft' }, tr('None yet. Start a new one, or copy a map from above and change it.')));
 }
 /** What an admin should know before deleting a map. */
-export const gone = (name: string, built: boolean) => `Delete ${name} for every player? ${built ? 'You can bring it back later under Admin.' : 'It moves to the rejected maps under Admin, where you can accept it again.'} Matches already played on it can no longer be watched while it is gone.`;
+export const gone = (name: string, built: boolean) => tr`Delete ${name} for every player? ${built ? tr('You can bring it back later under Admin.') : tr('It moves to the rejected maps under Admin, where you can accept it again.')} Matches already played on it can no longer be watched while it is gone.`;
 /** Everything the page shows that the server decides. */
 const state = (c: C.Career) => JSON.stringify([[...S.marks],[...S.sent.values()], ARENAS.map((a) => a.id), [...TRAINING], [...C.official], c.custom.length]);
 /** A copy of a map to change, as a new map of your own. */
-export const copied = (c: C.Career, a: ArenaDef): C.OwnMap => { const { key: _k, pub: _p, twin: _t, by: _b, mark: _m, official: _o, ...d } = a as C.OwnMap & { by?: string; mark?: string; official?: boolean }; return { ...d, id: `map:${c.nextId++}`, name: `${a.name} copy`.slice(0, 24), custom: true, ...(!a.custom && { tuned: true }) }; };
+export const copied = (c: C.Career, a: ArenaDef): C.OwnMap => { const { key: _k, pub: _p, twin: _t, by: _b, mark: _m, official: _o, ...d } = a as C.OwnMap & { by?: string; mark?: string; official?: boolean }; return { ...d, id: `map:${c.nextId++}`, name: tr`${a.name} copy`.slice(0, 24), custom: true, ...(!a.custom && { tuned: true }) }; };

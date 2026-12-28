@@ -1,11 +1,12 @@
 // Keeps your career in your account. Every change is first kept in this browser, and sent to the game server a moment later, so a lost connection never costs you anything.
+import { tr } from './i18n.ts';
 import * as C from './engine/career.ts';
 import { ask, Told } from './net.ts';
 
 /** `rev` is the version in the account that this career goes on from, and `by` marks what this page has written. */
 interface Note { rev: number; dirty: boolean; by: string }
 export interface Kept { rev: number; mark: string; at: number; career: string | null }
-const WHY = 'Not saved to your account yet. Trying again.';
+const WHY = tr('Not saved to your account yet. Trying again.');
 let key = '', note: Note = { rev: 0, dirty: false, by: '' }, now: C.Career | null = null, turn = 0, timer = 0, busy: Promise<void> | null = null, held = false, pause = 0;
 export const cloud = { /** Shown to the player while something is not saved. */ trouble: '', changed: () => {}, /** The account holds a career that was played somewhere else. */ clash: (_there: Kept) => {} };
 const say = (t: string) => { if (cloud.trouble !== t) { cloud.trouble = t; cloud.changed(); } };
@@ -40,6 +41,8 @@ export function choose(there: Kept, mine: boolean): C.Career | null {
 }
 /** Leaves the account. Whatever could not be saved stays in this browser until you sign in again. */
 export async function close() { await push(); if (note.dirty) await push(); clearTimeout(timer); timer = 0; const safe = !note.dirty; if (safe) clear(); now = null; note = { rev: 0, dirty: false, by: '' }; return safe; }
+/** Drops the career here as well, after the game was wiped. */
+export function forget() { clearTimeout(timer); timer = 0; now = null; note = { rev: 0, dirty: false, by: '' }; clear(); }
 export const unsaved = () => note.dirty;
 
 addEventListener('visibilitychange', () => { if (document.hidden) void push(); });

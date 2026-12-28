@@ -35,7 +35,7 @@ export function mapStore(db: Db) {
     },
     /** The player takes back a version nobody decided on yet. */
     withdraw(user: string, key: unknown) { const r = own(user, key); if (r?.state !== 'waiting') throw new Refused('An admin has already decided about that map.', 409); if (r.now) run(`UPDATE maps SET next = NULL, next_mark = NULL, state = 'accepted' WHERE id = ?`, r.id); else run('DELETE FROM maps WHERE id = ?', r.id); },
-    all: (): { off: string[]; altered: Altered[]; rows: Entry[] } => ({ off: off(), altered: altered().map((q) => ({ id: q.map, gone: !!q.gone, ...(q.data && { map: { ...JSON.parse(q.data), id: q.map } }) })), rows: all(`WHERE m.now IS NOT NULL OR m.state = 'waiting' OR m.id IN (SELECT id FROM maps WHERE state = 'rejected' ORDER BY at DESC LIMIT ${OLD}) ORDER BY m.id`).map((r) => ({ id: r.id, by: r.by, at: r.at, state: r.state, note: r.note, on: !!r.playing, official: !!r.official, ...(r.now && { now: { ...JSON.parse(r.now), id: `pub:${r.id}` } }), ...(r.next && { next: { ...JSON.parse(r.next), id: `next:${r.id}` }, mark: r.next_mark! }) })) }),
+    all: (): { off: string[]; altered: Altered[]; rows: Entry[] } => ({ off: off(), altered: altered().filter((q) => q.gone !== 2).map((q) => ({ id: q.map, gone: !!q.gone, ...(q.data && { map: { ...JSON.parse(q.data), id: q.map } }) })), rows: all(`WHERE m.now IS NOT NULL OR m.state = 'waiting' OR m.id IN (SELECT id FROM maps WHERE state = 'rejected' ORDER BY at DESC LIMIT ${OLD}) ORDER BY m.id`).map((r) => ({ id: r.id, by: r.by, at: r.at, state: r.state, note: r.note, on: !!r.playing, official: !!r.official, ...(r.now && { now: { ...JSON.parse(r.now), id: `pub:${r.id}` } }), ...(r.next && { next: { ...JSON.parse(r.next), id: `next:${r.id}` }, mark: r.next_mark! }) })) }),
     /** `seen` is the mark of the version the admin looked at, so a newer one is never accepted by accident. `official` accepts it as one of the game's own maps. */
     decide(id: unknown, accept: unknown, note: unknown, seen: unknown, official: unknown = false) {
       const r = find(id); if (!r.next) throw new Refused('There is nothing to decide about that map any more.', 409); if (seen !== r.next_mark) throw new Refused('The player has sent a newer version. Look at that one first.', 409);
@@ -59,7 +59,20 @@ export function mapStore(db: Db) {
       run('INSERT INTO altered (map, gone) VALUES (?, 1) ON CONFLICT (map) DO UPDATE SET gone = 1', id as string); run('DELETE FROM switched_off WHERE map = ?', id as string);
     },
     /** Brings a deleted built-in map back as it was, or with `original` undoes everything admins changed about one. */
-    restore(id: unknown, original: unknown) { if (!builtIn.includes(id as string)) throw new Refused('That map is gone.', 404); if (original === true) run('UPDATE altered SET data = NULL, mark = NULL WHERE map = ?', id as string); else run('UPDATE altered SET gone = 0 WHERE map = ?', id as string); run('DELETE FROM altered WHERE data IS NULL AND gone = 0'); },
+    restore(id: unknown, original: unknown) { if (!builtIn.includes(id as string) || altered().some((q) => q.map === id && q.gone === 2)) throw new Refused('That map is gone.', 404); if (original === true) run('UPDATE altered SET data = NULL, mark = NULL WHERE map = ?', id as string); else run('UPDATE altered SET gone = 0 WHERE map = ?', id as string); run('DELETE FROM altered WHERE data IS NULL AND gone = 0'); },
+    /** Deletes a map for good that was deleted or rejected before. A built-in one is still part of the game's files, so it is only marked (2) and never shown again. */
+    erase(id: unknown) {
+      if (typeof id === 'number') { const r = find(id); if (r.state !== 'rejected') throw new Refused('Only deleted and rejected maps can be deleted for good.', 409); if (r.now) run(`UPDATE maps SET next = NULL, next_mark = NULL, state = 'accepted', note = '' WHERE id = ?`, r.id); else run('DELETE FROM maps WHERE id = ?', r.id); return; }
+      if (!run('UPDATE altered SET gone = 2, data = NULL, mark = NULL WHERE map = ? AND gone = 1', String(id)).changes) throw new Refused('Only deleted and rejected maps can be deleted for good.', 409);
+    },
+    /** Part of wiping the game: official maps stay and go to the first account, all other published maps are deleted. */
+    wipe(owner: string) {
+      run('DELETE FROM maps WHERE official = 0 OR now IS NULL');
+      for (const r of all('WHERE m.user <> ?', owner)) run('UPDATE maps SET user = ?, key = ? WHERE id = ?', owner, crypto.randomUUID(), r.id);
+      run(`UPDATE maps SET next = NULL, next_mark = NULL, state = 'accepted', note = ''`);
+      if (playing() < LEAST) { run('DELETE FROM switched_off'); run('UPDATE maps SET playing = 1'); }
+      if (playing() < LEAST) throw new Refused(`Fewer than ${LEAST} maps would be left. Bring back a deleted map or make one official first.`, 409);
+    },
     /** Puts maps in a new order, for everyone. Maps that are not in the list, like the ones that are switched off, keep their place. */
     arrange(ids: unknown) {
       if (!Array.isArray(ids)) throw new Refused('That is not an order.');

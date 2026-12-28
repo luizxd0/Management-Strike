@@ -54,12 +54,13 @@ test('spots for after the plant are saved, cleaned up and taken away again', () 
 });
 /** Plays first rounds until the bomb went down in enough of them. Lists what the attackers threw then, and when and by whom the first throw of the plan was made. */
 function throws(t: Tactic, enough = 12) {
+  // A throw in the very step that finishes the plant still belongs to the time before it.
   const c = start(), out: { kind: string; since: number; to: any; bomb: any; work: number }[] = [], plan: { since: number; by: number; work: number; at: number }[] = []; let early = 0, plants = 0, held = 0;
   for (let s = 1; s < 80 && plants < enough; s++) {
     const m = new Match('inferno', C.practice(c, t).sides, rngFrom({ s }), 0), us = m.f.filter((q) => q.team === 0); for (const f of m.f) f.money = 9000; m.restock(); let set = -1, done = false; const seen = new Set<unknown>();
     while (m.round === 0 && m.phase !== 'end' && m.step()) {
       if (m.phase === 'set' && set < 0) { set = m.t; plants++; held += +us.some((f) => f.hp > 0 && f.nades.includes('molotov')); }
-      const fresh = m.air.filter((b) => b.by.team === 0 && !seen.has(b)); for (const b of fresh) { seen.add(b); if (set >= 0) out.push({ kind: b.kind, since: m.t - set, to: b.to, bomb: { ...m.charge }, work: m.charge.work }); }
+      const fresh = m.air.filter((b) => b.by.team === 0 && !seen.has(b)); for (const b of fresh) { seen.add(b); if (set >= 0 && m.t > set) out.push({ kind: b.kind, since: m.t - set, to: b.to, bomb: { ...m.charge, by: null }, work: m.charge.work }); }
       if (!done && us.some((f) => f.thrown.has(0))) { done = true; if (set < 0) early++; else { const now = fresh.filter((b) => b.kind === 'molotov'); plan.push({ since: m.t - set, by: now[0]?.by.slot ?? -1, work: m.charge.work, at: now.length }); } }
     }
   }

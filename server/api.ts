@@ -2,11 +2,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { accountStore, type User } from './accounts.ts';
-import { copyOfToday, openDb, Refused } from './db.ts';
+import { copyBefore, copyOfToday, openDb, Refused } from './db.ts';
 import { mapStore } from './maps.ts';
 import { clubStore } from './clubs.ts';
+import { rev } from './rev.ts';
 
-const COOKIE = 'management_strike', MONTH = 30 * 86400, SMALL = 10e3, MAP = 400e3, CAREER = 2e6;
+const REV = rev(), COOKIE = 'management_strike', MONTH = 30 * 86400, SMALL = 10e3, MAP = 400e3, CAREER = 2e6;
 /** Slows down guessing and mass sign-ups. A try counts from the moment it starts, and is taken back if it was fine. */
 function limiter(most: number, minutes: number) {
   const seen = new Map<string, number[]>(), recent = (k: string) => (seen.get(k) ?? []).filter((t) => Date.now() - t < minutes * 60e3);
@@ -33,13 +34,14 @@ export function gameApi(dir: string, { signUps = 10 } = {}) {
     const guess = async <T>(name: string, fn: () => Promise<T>, no: string) => { if (wrongHere.full(ip) || wrongName.full(name)) throw new Refused('Too many wrong passwords. Wait five minutes.', 429); const back = [wrongHere.add(ip), wrongName.add(name)], r = await fn(); if (!r) throw new Refused(no); for (const b of back) b(); return r; };
     switch (what) {
       case 'GET me': return { user: me, first: people.empty() };
-      case 'POST account/register': { const q = await json(req); if (joined.full(ip)) throw new Refused('Too many new accounts from here. Try again in an hour.', 429); const back = joined.add(ip); try { return enter(await people.register(q.name, q.password)); } catch (e) { back(); throw e; } }
-      case 'POST account/login': { const q = await json(req); return enter(await guess(String(q.name).trim().toLowerCase().slice(0, 40), () => people.login(q.name, q.password), 'The name or the password is wrong.')); }
+      case 'POST account/register': { const q = await json(req); if (joined.full(ip)) throw new Refused('Too many new accounts from here. Try again in an hour.', 429); const back = joined.add(ip); try { return enter(await people.register(q.name, q.password, q.lang)); } catch (e) { back(); throw e; } }
+      case 'POST account/login': { const q = await json(req); const r = await guess(String(q.name).trim().toLowerCase().slice(0, 40), () => people.login(q.name, q.password), 'The name or the password is wrong.'); if (q.lang) { people.speak(r.user.id, q.lang); r.user.lang = q.lang; } return enter(r); }
       case 'POST account/logout': people.logout(token); res.setHeader('set-cookie', cookie(req, '')); return;
     }
     if (!me) throw new Refused('Sign in first.', 401);
     switch (what) {
       case 'POST account/password': { const q = await json(req); await guess(me.id, () => people.change(me.id, q.old, q.password, token), 'Your old password is wrong.'); return; }
+      case 'POST account/language': people.speak(me.id, (await json(req)).lang); return;
       case 'GET career': return people.career(me.id);
       case 'POST career': return people.keep(me.id, Number(url.searchParams.get('rev')), (url.searchParams.get('mark') ?? '').slice(0, 40), await raw(req, 'application/gzip', CAREER));
       case 'GET club': return { club: clubs.view(me.id) };
@@ -47,8 +49,9 @@ export function gameApi(dir: string, { signUps = 10 } = {}) {
       case 'POST club': return clubs.create(me.id, await json(req));
       case 'POST club/orders': return clubs.orders(me.id, await json(req));
       case 'GET club/rivals': return clubs.rivals(me.id);
-      case 'POST club/challenge': { const q = await json(req); return clubs.challenge(me.id, q.id, q.ban); }
+      case 'POST club/challenge': { const q = await json(req); if (q.rev !== REV && q.rev !== 'dev') throw new Refused('The game has been updated. Load the page again, then play.', 426); return clubs.challenge(me.id, q.id, q.ban); }
       case 'GET club/match': return clubs.match(me.id, url.searchParams.get('id'));
+      case 'POST club/clear': return clubs.clear(me.id);
       case 'POST club/release': return clubs.release(me.id, (await json(req)).id);
       case 'POST club/rookie': return clubs.rookie(me.id, await json(req));
       case 'GET market': return clubs.market(me.id);
@@ -68,6 +71,11 @@ export function gameApi(dir: string, { signUps = 10 } = {}) {
       case 'POST admin/change': { const q = await json(req, MAP); return maps.change(q.id, q.map, q.mark); }
       case 'POST admin/remove': maps.remove((await json(req)).id); return maps.all();
       case 'POST admin/restore': { const q = await json(req); maps.restore(q.id, q.original); return maps.all(); }
+      case 'POST admin/erase': maps.erase((await json(req)).id); return maps.all();
+      case 'POST admin/wipe': {
+        const q = await json(req); await guess(me.id, () => people.owns(me.id, q.password), 'Your password is wrong.'); clubs.quiet(); await copyBefore(db, dir, 'wipe'); clubs.quiet();
+        db.exec('BEGIN'); try { maps.wipe(me.id); people.wipe(me.id); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } return;
+      }
       case 'POST admin/order': maps.arrange((await json(req)).ids); return;
       case 'GET admin/players': return people.players(url.searchParams.get('find'), url.searchParams.get('from'));
       case 'POST admin/player': { const q = await json(req); people.set(me, q.id, q); return; }

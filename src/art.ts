@@ -103,7 +103,7 @@ export function soldier(g: G, color: string, gun: GunId, stride: number, kick: n
 // --- Crests and portraits ------------------------------------------------------------------------
 const cached = (key: string, w: number, h: number, draw: (g: G) => void) => { const old = icons.get(key); if (old) return old; const [c, g] = canvas(w * 2, h * 2); g.scale(2, 2); draw(g); const u = c.toDataURL(); icons.set(key, u); return u; };
 /** Small equipment pictures, drawn in one colour. */
-export type Gear = 'kevlar' | 'helmet' | 'kit' | 'bomb' | 'head' | 'health';
+export type Gear = 'kevlar' | 'helmet' | 'kit' | 'bomb' | 'head' | 'health' | 'blind';
 export const gearIcon = (k: Gear, col = '#e9ecf5') => cached(`g${k}${col}`, 24, 24, (g) => {
   g.fillStyle = g.strokeStyle = col; g.lineCap = g.lineJoin = 'round'; g.lineWidth = 2;
   const poly = (...p: number[]) => { g.beginPath(); for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]); g.closePath(); g.fill(); };
@@ -111,6 +111,7 @@ export const gearIcon = (k: Gear, col = '#e9ecf5') => cached(`g${k}${col}`, 24, 
   else if (k === 'helmet') { g.beginPath(); g.arc(12, 13, 9, 3.14, 6.29); g.lineTo(21, 17); g.lineTo(16, 17); g.lineTo(15, 14); g.lineTo(3, 14); g.fill(); }
   else if (k === 'kit') { g.lineWidth = 2.6; g.beginPath(); g.moveTo(7, 3); g.quadraticCurveTo(7, 9, 12, 11); g.quadraticCurveTo(17, 9, 17, 3); g.moveTo(12, 11); g.lineTo(7, 21); g.moveTo(12, 11); g.lineTo(17, 21); g.stroke(); }
   else if (k === 'bomb') { g.fillRect(3, 8, 5, 12); g.fillRect(9.5, 8, 5, 12); g.fillRect(16, 8, 5, 12); g.beginPath(); g.moveTo(6, 8); g.quadraticCurveTo(9, 2, 18, 4); g.stroke(); }
+  else if (k === 'blind') { g.beginPath(); g.moveTo(2, 12); g.quadraticCurveTo(12, 1, 22, 12); g.quadraticCurveTo(12, 23, 2, 12); g.stroke(); g.beginPath(); g.arc(12, 12, 3, 0, 7); g.fill(); g.lineWidth = 2.6; g.beginPath(); g.moveTo(4, 21); g.lineTo(20, 3); g.stroke(); }
   else if (k === 'head') { g.beginPath(); g.arc(12, 12, 6.5, 0, 7); g.moveTo(12, 1); g.lineTo(12, 8); g.moveTo(12, 16); g.lineTo(12, 23); g.moveTo(1, 12); g.lineTo(8, 12); g.moveTo(16, 12); g.lineTo(23, 12); g.stroke(); }
   else poly(9, 3, 15, 3, 15, 9, 21, 9, 21, 15, 15, 15, 15, 21, 9, 21, 9, 15, 3, 15, 3, 9, 9, 9);
 });

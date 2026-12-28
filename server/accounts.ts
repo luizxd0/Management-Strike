@@ -4,7 +4,9 @@ import { gunzipSync } from 'node:zlib';
 import { same } from '../src/engine/share.ts';
 import { line, Refused, type Db } from './db.ts';
 
-export interface User { id: string; name: string; admin: boolean }
+export interface User { id: string; name: string; admin: boolean; lang: Lang }
+export type Lang = 'en' | 'pt';
+const isLang = (v: unknown): v is Lang => v === 'en' || v === 'pt';
 export interface Player { id: string; name: string; role: 'player' | 'admin' | 'owner'; blocked: boolean; made: number; seen: number; team: string; maps: number }
 const DAY = 86400e3, STAY = 30 * DAY, WEAK = new Set(['password', 'password1', '123456', '1234567', '12345678', '123456789', '1234567890', '012345', '654321', '123123', '121212', '112233', '123321', 'abc123', 'qwerty', 'qwertyui', 'qwerty123', 'iloveyou', 'senha123', 'counterstrike']);
 const sha = (s: string) => createHash('sha256').update(s).digest('hex'), random = (n: number) => randomBytes(n).toString('base64url');
@@ -17,7 +19,7 @@ const NOBODY = await hashed(random(12));
 
 export function accountStore(db: Db) {
   const get = (sql: string, ...v: (string | number)[]) => db.prepare(sql).get(...v) as Record<string, any> | undefined, run = (sql: string, ...v: (string | number | Buffer)[]) => db.prepare(sql).run(...v);
-  const user = (r: Record<string, any>): User => ({ id: r.id, name: r.name, admin: r.role !== 'player' });
+  const user = (r: Record<string, any>): User => ({ id: r.id, name: r.name, admin: r.role !== 'player', lang: isLang(r.lang) ? r.lang : 'en' });
   const good = (word: unknown, name: string) => {
     if (typeof word !== 'string' || word.length < 6) throw new Refused('Use a password of at least 6 characters.'); if (word.length > 200) throw new Refused('That password is too long.');
     if (WEAK.has(word.toLowerCase()) || /^(.)\1*$/u.test(word) || same(word) === same(name)) throw new Refused('That password is too easy to guess.'); return word;
@@ -26,11 +28,11 @@ export function accountStore(db: Db) {
   const byId = (id: unknown) => { const r = typeof id === 'string' ? get('SELECT * FROM users WHERE id = ?', id) : undefined; if (!r) throw new Refused('That player is gone.', 404); return r; };
   return {
     empty: () => !get('SELECT 1 FROM users LIMIT 1'),
-    async register(name: unknown, word: unknown) {
+    async register(name: unknown, word: unknown, lang?: unknown) {
       const n = typeof name === 'string' ? name.normalize('NFC').trim() : ''; if (!/^[\p{Script=Latin}\p{M}\d_.-]{3,20}$/u.test(n) || same(n).length < 3) throw new Refused('A player name has 3 to 20 letters, digits, dots, dashes or underscores.');
       const taken = () => { if (get('SELECT 1 FROM users WHERE same = ?', same(n))) throw new Refused('That name is taken.', 409); };
       good(word, n); taken(); const pass = await hashed(word as string); taken(); const id = random(9), now = Date.now();
-      run('INSERT INTO users (id, name, same, pass, role, made, seen) VALUES (?, ?, ?, ?, ?, ?, ?)', id, n, same(n), pass, this.empty() ? 'owner' : 'player', now, now); return { user: user(byId(id)), token: enter(id) };
+      run('INSERT INTO users (id, name, same, pass, role, made, seen, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, n, same(n), pass, this.empty() ? 'owner' : 'player', now, now, isLang(lang) ? lang : 'en'); return { user: user(byId(id)), token: enter(id) };
     },
     /** Gives nothing when the name or password is wrong, and does not say which. */
     async login(name: unknown, word: unknown) {
@@ -41,6 +43,8 @@ export function accountStore(db: Db) {
       const now = Date.now(), r = token ? get('SELECT u.*, s.until FROM sessions s JOIN users u ON u.id = s.user WHERE s.hash = ? AND s.until > ? AND u.blocked = 0', sha(token), now) : undefined; if (!r) return null;
       if (now - r.seen > DAY / 24) { run('UPDATE users SET seen = ? WHERE id = ?', now, r.id); run('UPDATE sessions SET until = ? WHERE hash = ?', now + STAY, sha(token)); } return user(r);
     },
+    /** The language this player reads the game in, on every device. */
+    speak(id: string, lang: unknown) { if (!isLang(lang)) throw new Refused('That is not possible.'); run('UPDATE users SET lang = ? WHERE id = ?', lang, id); },
     logout: (token: string) => void run('DELETE FROM sessions WHERE hash = ?', sha(token)),
     /** Changing a password signs you out everywhere else. */
     async change(id: string, old: unknown, word: unknown, token: string) {
@@ -63,6 +67,10 @@ export function accountStore(db: Db) {
       const q = `%${same(line(find, 30)).replace(/[\\%_]/g, '\\$&')}%`, rows = db.prepare(`SELECT u.id, u.name, u.role, u.blocked, u.made, u.seen, coalesce(c.name, '') team, (SELECT count(*) FROM maps m WHERE m.user = u.id) maps FROM users u LEFT JOIN clubs c ON c.user = u.id WHERE u.same LIKE ? ESCAPE '\\' ORDER BY u.made LIMIT 50 OFFSET ?`).all(q, Math.max(0, Math.floor(Number(from)) || 0));
       return { players: rows.map((r) => ({ ...r, blocked: !!r.blocked })) as unknown as Player[], total: Number(get(`SELECT count(*) n FROM users WHERE same LIKE ? ESCAPE '\\'`, q)!.n) };
     },
+    /** Whether this is the first account and the password is right, which wiping the game asks for. */
+    async owns(id: string, word: unknown) { const r = byId(id); if (r.role !== 'owner') throw new Refused('Only the first account can wipe the game.', 403); return fits(typeof word === 'string' ? word.slice(0, 200) : '', r.pass); },
+    /** Part of wiping the game: every other account goes, with its squad, matches and career. The first account stays, without a squad. */
+    wipe(owner: string) { run('DELETE FROM users WHERE id <> ?', owner); run('DELETE FROM clubs WHERE user = ?', owner); run('DELETE FROM careers WHERE user = ?', owner); },
     /** Makes someone an admin, or blocks them. The first account stays as it is, and nobody changes themselves. */
     set(by: User, id: unknown, q: { admin?: unknown; blocked?: unknown }) {
       const r = byId(id); if (r.role === 'owner') throw new Refused('This account cannot be changed here.', 403); if (r.id === by.id) throw new Refused('Ask another admin to change your own account.', 403);

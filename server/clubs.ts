@@ -4,6 +4,7 @@ import { Worker } from 'node:worker_threads';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import * as C from '../src/engine/career.ts';
 import { FIRST, ROOKIE_EVERY, SQUAD_MAX, SQUAD_MIN, START, pay, priceRange, swing, type Club, type ClubPlayer, type Listing, type Played, type Rival } from '../src/engine/club.ts';
+import { BUILT } from '../src/engine/maps.ts';
 import { player as shown, tenth, type Entry } from '../src/engine/ranking.ts';
 import { same } from '../src/engine/share.ts';
 import { ROLES, STATS, overall, rngFrom, type Player, type Role } from '../src/engine/types.ts';
@@ -18,10 +19,12 @@ const inThread = (job: Job) => new Promise<Outcome>((ok, no) => { const w = new 
 export function clubStore(db: Db, shared: () => Shared, play: (job: Job) => Promise<Outcome> = inThread, now = Date.now) {
   type Row = Record<string, any>; const get = (sql: string, ...v: any[]) => db.prepare(sql).get(...v) as Row | undefined, all = (sql: string, ...v: any[]) => db.prepare(sql).all(...v) as Row[], run = (sql: string, ...v: any[]) => db.prepare(sql).run(...v);
   const whole = <X>(f: () => X): X => { db.exec('BEGIN IMMEDIATE'); try { const x = f(); db.exec('COMMIT'); return x; } catch (e) { db.exec('ROLLBACK'); throw e; } };
+  /** What a map is called now, also after an admin took it out. */
+  const mapName = (id: string): string => { const n = /^pub:(\d+)$/.exec(id)?.[1], r = n ? get(`SELECT json_extract(coalesce(now, next), '$.name') name FROM maps WHERE id = ?`, +n) : get(`SELECT json_extract(data, '$.name') name FROM altered WHERE map = ?`, id); return r?.name ?? BUILT.find((a) => a.id === id)?.name ?? 'Deleted map'; };
   const player = (r: Row): ClubPlayer => ({ id: r.id, nick: r.nick, name: r.name, country: r.country, role: r.role, stats: JSON.parse(r.stats), potential: r.potential, focus: r.focus, kills: r.kills, deaths: r.deaths, matches: r.matches, ...(r.face !== null && { face: r.face }), ...(r.price !== null && { price: r.price }) });
   const players = (club: number) => all('SELECT * FROM players WHERE club = ? ORDER BY place, id', club).map(player), mine = (user: string) => { const c = get('SELECT * FROM clubs WHERE user = ?', user); if (!c) throw new Refused('Create your squad first.'); return c; };
   const country = (l: Player[]) => { const n: Record<string, number> = {}; for (const p of l.slice(0, 5)) n[p.country] = (n[p.country] ?? 0) + 1; return Object.keys(n).find((k) => n[k] >= C.NATIONAL) ?? null; }, strength = (l: Player[]) => tenth(l.slice(0, 5).reduce((n, p) => n + overall(p), 0) / 5);
-  const fresh = (c: Row) => !c.moved && !get('SELECT 1 FROM matches WHERE a = ? OR b = ?', c.id, c.id);
+  const fresh = (c: Row) => !c.moved && !c.won && !c.lost && !get('SELECT 1 FROM matches WHERE a = ? OR b = ?', c.id, c.id);
   /** Closes the gaps in the order after someone left. */
   const close = (club: number) => all('SELECT id FROM players WHERE club = ? ORDER BY place, id', club).forEach((p, i) => run('UPDATE players SET place = ? WHERE id = ?', i, p.id));
   /** Clubs with a match being played. Their squads stand still until it is over. */
@@ -34,7 +37,7 @@ export function clubStore(db: Db, shared: () => Shared, play: (job: Job) => Prom
   const add = (club: number, place: number, who: C.Rookie, role: Role) => { const p = C.draw(rngFrom({ s: seed() }), C.ROOKIE_LEVEL, role, who, true); run('INSERT INTO players (club, place, nick, nick_same, name, name_same, country, role, focus, stats, potential) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', club, place, p.nick, same(p.nick), p.name, same(p.name), p.country, role, p.focus, JSON.stringify(p.stats), p.potential); };
   const view = (user: string): Club | null => {
     const c = get('SELECT * FROM clubs WHERE user = ?', user); if (!c) return null; const higher = Number(get('SELECT count(*) n FROM clubs c JOIN users u ON u.id = c.user WHERE u.blocked = 0 AND c.rating > ?', c.rating)!.n);
-    const matches = all('SELECT m.*, f.name, f.tag, f.color, u.name manager FROM matches m JOIN clubs f ON f.id = CASE WHEN m.a = ? THEN m.b ELSE m.a END JOIN users u ON u.id = f.user WHERE m.a = ? OR m.b = ? ORDER BY m.id DESC LIMIT 20', c.id, c.id, c.id).map((m): Played => { const home = m.a === c.id; return { id: m.id, at: m.at, home, foe: { name: m.name, tag: m.tag, color: m.color, manager: m.manager }, map: m.map, score: home ? [m.score_a, m.score_b] : [m.score_b, m.score_a], change: home ? m.change : -m.change, money: home ? m.money_a : m.money_b }; });
+    const matches = all('SELECT m.*, f.name, f.tag, f.color, u.name manager FROM matches m JOIN clubs f ON f.id = CASE WHEN m.a = ? THEN m.b ELSE m.a END JOIN users u ON u.id = f.user WHERE (m.a = ? OR m.b = ?) AND m.id > ? ORDER BY m.id DESC LIMIT 20', c.id, c.id, c.id, c.cleared).map((m): Played => { const home = m.a === c.id; return { id: m.id, at: m.at, home, foe: { name: m.name, tag: m.tag, color: m.color, manager: m.manager }, map: m.map, mapName: mapName(m.map), score: home ? [m.score_a, m.score_b] : [m.score_b, m.score_a], change: home ? m.change : -m.change, money: home ? m.money_a : m.money_b }; });
     return { id: c.id, name: c.name, tag: c.tag, color: c.color, money: c.money, rating: c.rating, won: c.won, lost: c.lost, diff: c.diff, place: higher + 1, of: Number(get('SELECT count(*) n FROM clubs')!.n), practice: c.practice, know: JSON.parse(c.know), rookieAt: c.rookie_at, fresh: fresh(c), players: players(c.id), matches };
   };
   const others = () => all('SELECT c.*, u.name manager FROM clubs c JOIN users u ON u.id = c.user WHERE u.blocked = 0 ORDER BY c.rating DESC, c.id LIMIT 500');
@@ -74,6 +77,15 @@ export function clubStore(db: Db, shared: () => Shared, play: (job: Job) => Prom
           id = Number(run('INSERT INTO matches (a, b, at, map, score_a, score_b, change, money_a, money_b, replay) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', a.id, b.id, now(), o.map, ...o.score, move, ...paid, gzipSync(JSON.stringify(o.replay))).lastInsertRowid);
         });
       } finally { busy.delete(a.id); busy.delete(b.id); } return { id, club: view(user)! };
+    },
+    /** Refuses while a match is being played. */
+    quiet() { still(...busy); },
+    /** Empties your list of matches. The other managers keep theirs, and ratings, money and records stay. A match that is in nobody's list any more is deleted. */
+    clear(user: string): Club {
+      const { id } = mine(user); whole(() => {
+        run('UPDATE clubs SET cleared = coalesce((SELECT max(id) FROM matches WHERE a = ? OR b = ?), cleared) WHERE id = ?', id, id, id);
+        run('DELETE FROM matches WHERE (a = ? OR b = ?) AND id <= (SELECT cleared FROM clubs WHERE id = a) AND id <= (SELECT cleared FROM clubs WHERE id = b)', id, id);
+      }); return view(user)!;
     },
     /** What a browser needs to show a match again. Only the two managers can see it. */
     match(user: string, id: unknown) { const c = mine(user), m = get('SELECT * FROM matches WHERE id = ?', Number(id) || 0); if (!m || (m.a !== c.id && m.b !== c.id)) throw new Refused('That match is gone.', 404); return { home: m.a === c.id, replay: JSON.parse(gunzipSync(m.replay).toString('utf8')) }; },
