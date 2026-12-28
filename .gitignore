@@ -2,3 +2,7 @@ node_modules/
 dist/
 live/
 .tools/
+local-maps/
+data/
+*.3mf
+*.webp

@@ -9,7 +9,7 @@ import { showStats } from './tactics.ts';
 import { btn, h, money, type Ctx, type Kid } from './ui.ts';
 
 const tally = (l: string[]) => [...new Set(l)].map((x) => { const n = l.filter((y) => y === x).length; return n > 1 ? `${n} x ${x}` : x; }).join(', ');
-const HOW: Record<string, () => string> = { 'Bomb exploded': () => gearIcon('bomb', '#fff'), 'Bomb defused': () => gearIcon('kit', '#fff'), 'Attackers eliminated': () => gearIcon('head', '#fff'), 'Defenders eliminated': () => gearIcon('head', '#fff') };
+const HOW: Record<string, () => string> = { 'Bomb exploded': () => gearIcon('bomb', '#fff'), 'Bomb defused': () => gearIcon('kit', '#fff'), 'Terrorists eliminated': () => gearIcon('head', '#fff'), 'Counter-Terrorists eliminated': () => gearIcon('head', '#fff') };
 const nth = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n % 10 > 3 || Math.floor((n % 100) / 10) === 1 ? 0 : n % 10]}`;
 
 /** `was` is the bank balance and the day before the result counted. */

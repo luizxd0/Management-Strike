@@ -1,15 +1,17 @@
 import './style.css';
-import { ARENA, ARENAS } from './engine/maps.ts';
+import { ARENA, pool } from './engine/maps.ts';
 import { AUTO } from './engine/auto.ts';
 import { NADES, ROLES, STATS, STAT_INFO, overall, type Player, type Role, type Stat } from './engine/types.ts';
 import { GUNS, inHand, type Buying, type Fighter, type Match } from './engine/match.ts';
 import { armouryPage } from './armoury.ts';
 import * as C from './engine/career.ts';
-import { SIDE_COLOR, VH, VW, crest, gearIcon, gunIcon, mapImage, portrait } from './art.ts';
+import { SIDE_COLOR, crest, gearIcon, gunIcon, portrait } from './art.ts';
+import { fitMap, mapImage } from './mapart.ts';
 import { Scene } from './scene.ts';
 import { planCanvas, tacticsPage } from './tactics.ts';
-import { mapsPage } from './mapeditor.ts';
-import { btn, choose, h, head, money, toast, type Ctx, type Kid } from './ui.ts';
+import { mapsPage } from './mappage.ts';
+import { loadShared } from './community.ts';
+import { btn, choose, h, head, money, shape, toast, type Ctx, type Kid } from './ui.ts';
 import { badge, face, flag, teamName } from './parts.ts';
 import { squadPage } from './squad.ts';
 import { marketPage } from './market.ts';
@@ -24,9 +26,9 @@ const load = () => { try { const s = localStorage.getItem(KEY) ?? localStorage.g
 // --- Start -----------------------------------------------------------------------
 function gate() {
   const old = load(), name = h('input', { id: 'n', maxlength: 22, required: true, placeholder: 'Your team name' }), tag = h('input', { id: 't', maxlength: 4, required: true, placeholder: 'TAG' }), color = h('input', { id: 'c', type: 'color', value: '#1f5fa8' });
-  app.replaceChildren(h('div', { class: 'gate' }, h('div', { class: 'card' }, h('h1', {}, 'Management Strike'), h('p', {}, 'Build a five, draw the plan, and climb from Tier 4 to Tier S.'),
+  app.replaceChildren(h('div', { class: 'gate' }, h('div', { class: 'card' }, h('h1', {}, 'Management Strike'), h('p', {}, `Build a five, draw the plan, and climb from the ${C.TIERS.at(-1)} to ${C.TIERS[0]}.`),
     old && h('div', { class: 'field' }, btn(`Continue with ${C.mine(old).name}`, () => { c = old; show('Office'); }, { class: 'go' })),
-    h('form', { onsubmit: (e: Event) => { e.preventDefault(); if (old && !confirm(`This replaces your career with ${C.mine(old).name}. Start again?`)) return; c = C.newCareer(name.value.trim() || 'My Team', (tag.value.trim() || 'ME').toUpperCase(), color.value, crypto.getRandomValues(new Int32Array(1))[0]); save(); show('Office'); } },
+    h('form', { onsubmit: (e: Event) => { e.preventDefault(); if (old && !confirm(`This replaces your career with ${C.mine(old).name}. Start again?`)) return; c = C.newCareer(name.value.trim() || 'My Team', (tag.value.trim() || 'ME').toUpperCase(), color.value, crypto.getRandomValues(new Int32Array(1))[0]); C.syncMaps(c); save(); show('Office'); } },
       h('div', { class: 'field' }, h('label', { for: 'n' }, 'Team name'), name), h('div', { class: 'field' }, h('label', { for: 't' }, 'Short tag'), tag), h('div', { class: 'field' }, h('label', { for: 'c' }, 'Team colour'), color),
       h('div', { class: 'row' }, h('button', { type: 'submit', class: old ? '' : 'go' }, 'Start a new career'), importer())))));
 }
@@ -81,10 +83,10 @@ function clubPage(): Kid {
 // --- Match day --------------------------------------------------------------------
 function prematch() {
   const me = C.mine(c), them = C.foe(c, C.myGame(c)!);
-  app.replaceChildren(h('main', { class: 'wide' }, head(`${me.name} against ${them.name}`, `Ban one map. They ban one too, and ${ARENAS.length > 3 ? 'the match is drawn from the rest' : 'you play on the one that is left'}.`, btn('Back', () => show('Office'))),
-    h('div', { class: 'maps' }, ARENAS.map((a) => { const i = h('canvas', { width: 480, height: 300 }); i.getContext('2d')!.drawImage(mapImage(a), 0, 0, 480, 300); return btn([i, h('b', {}, `Ban ${a.name}`), h('small', {}, `You know it ${Math.round(me.maps[a.id])}, they know it ${Math.round(them.maps[a.id])}`), h('small', {}, a.about)], () => { const r = C.draftMap(c, a.id); save(); ready(r.map, r.theirBan); }); }))));
+  app.replaceChildren(h('main', { class: 'wide' }, head(`${me.name} against ${them.name}`, `Ban one map. They ban one too, and ${pool().length > 3 ? 'the match is drawn from the rest' : 'you play on the one that is left'}.`, btn('Back', () => show('Office'))),
+    h('div', { class: 'maps' }, pool().map((a) => { const i = fitMap(h('canvas', { width: 480, height: 300 }), mapImage(a)); return btn([i, h('b', {}, `Ban ${a.name}`), h('small', {}, `You know it ${Math.round(me.maps[a.id])}, they know it ${Math.round(them.maps[a.id])}`), h('small', {}, a.about)], () => { const r = C.draftMap(c, a.id); save(); ready(r.map, r.theirBan); }); }))));
 }
-const PLANS: [side: 'atk' | 'def', eco: boolean, label: string][] = [['atk', false, 'Attack'], ['def', false, 'Defence'], ['atk', true, 'Eco attack'], ['def', true, 'Eco defence']];
+const PLANS: [side: 'atk' | 'def', eco: boolean, label: string][] = [['atk', false, 'Terrorist'], ['def', false, 'Counter-Terrorist'], ['atk', true, 'Terrorist eco'], ['def', true, 'Counter-Terrorist eco']];
 /** A plan picker for one kind of round, with Auto on top. */
 const planChoice = (map: string, side: 'atk' | 'def', eco: boolean, label: string, then: () => void) => choose([[AUTO, 'Auto'], ...C.tacticsFor(c, map, side, eco).map((t): [string, string] => [t.id, t.name])], C.isAuto(c, map, side, eco) ? AUTO : C.tactic(c, map, side, eco).id, (v) => { C.setPlan(c, map, side, v, eco); save(); then(); }, label);
 function ready(map: string, theirBan: string) {
@@ -98,7 +100,7 @@ function ready(map: string, theirBan: string) {
 function scouting(map: string): Kid {
   const them = C.foe(c, C.myGame(c)!), n = C.notesOn(c, them.id, map); if (!n || n[0] + n[1] < 5) return null;
   const a = Math.round((100 * n[0]) / (n[0] + n[1])), side = n[2] ? n[3] / n[2] : 0;
-  return h('p', { class: 'scout' }, h('b', {}, `Scouting ${them.name}`), h('br'), `They attacked A in ${a}% of ${n[0] + n[1]} rounds. `, Math.abs(side) > 0.06 ? `Their defence leans to ${side > 0 ? 'A' : 'B'}.` : 'Their defence is balanced.');
+  return h('p', { class: 'scout' }, h('b', {}, `Scouting ${them.name}`), h('br'), `As Terrorists they went to A in ${a}% of ${n[0] + n[1]} rounds. `, Math.abs(side) > 0.06 ? `As Counter-Terrorists they lean to ${side > 0 ? 'A' : 'B'}.` : 'As Counter-Terrorists they cover both sites.');
 }
 
 function watch(m: Match) {
@@ -106,13 +108,13 @@ function watch(m: Match) {
   const shade = (team: 0 | 1) => SIDE_COLOR[team === m.tr ? 'atk' : 'def'];
   const canvas = h('canvas', { 'aria-label': 'Live match seen from above' }) as HTMLCanvasElement, g = canvas.getContext('2d')!, scene = new Scene(m), map = m.arena.id;
   const board = h('div', { class: 'board' }), L = h('div', { class: 'five' }), R = h('div', { class: 'five right' }), feed = h('div', { class: 'feed' }), call = h('div', { class: 'call', role: 'status' }), hist = h('div', { class: 'history' }), tools = h('div', { class: 'tools' }), buys = h('div', { class: 'buys' }), planTag = h('div', { class: 'plantag' }), cheer = h('div', { class: 'cheer', role: 'status', hidden: true });
-  const toggle = (label: string, k: 'cones' | 'steps' | 'labels' | 'auto') => btn(label, () => { scene[k] = !scene[k]; if (k === 'auto' && !scene.auto) scene.cam = { x: VW / 2, y: VH / 2, z: 1 }; drawTools(); }, { 'aria-pressed': scene[k] });
+  const toggle = (label: string, k: 'cones' | 'steps' | 'labels' | 'auto' | 'under' | 'blood') => btn(label, () => { scene[k] = !scene[k]; if (k === 'auto' && !scene.auto) scene.home(); drawTools(); }, { 'aria-pressed': scene[k] });
   const later = () => toast('Used from the next round.');
   const drawTools = () => { tools.replaceChildren(
     h('div', { class: 'grp play' }, h('div', { class: 'seg' }, btn(paused ? 'Play' : 'Pause', () => { paused = !paused; drawTools(); }, { class: paused ? 'go' : '' }), [1, 2, 4, 8].map((n) => btn(`${n}x`, () => { speed = n; paused = false; drawTools(); }, { 'aria-pressed': !paused && n === speed }))), h('div', { class: 'seg' }, btn('Skip round', () => m.skip(false)), btn('Finish match', () => m.skip(true)))),
     h('div', { class: 'grp plan' }, PLANS.map(([side, eco, label]) => h('label', { 'data-k': `${side}${eco}` }, h('span', {}, label), planChoice(map, side, eco, label, later))),
       h('label', {}, h('span', {}, 'Buying'), choose([['auto', 'Auto'], ['save', 'Save money'], ['force', 'Force buy']], c.buying, (v) => { c.buying = v as Buying; save(); later(); }, 'How to spend'))),
-    h('div', { class: 'grp view' }, toggle('Vision', 'cones'), toggle('Footsteps', 'steps'), toggle('Weapon names', 'labels'), toggle('Follow action', 'auto'))); marked = ''; markPlan(); };
+    h('div', { class: 'grp view' }, toggle('Vision', 'cones'), toggle('Footsteps', 'steps'), toggle('Weapon names', 'labels'), toggle('Blood', 'blood'), toggle('Follow action', 'auto'), m.arena.under?.includes('1') && toggle('Floor below', 'under'))); marked = ''; markPlan(); };
   /** Lights up the plan being played right now. */
   let marked = '';
   /** The team on the left of the screen: the one that starts on the left of the map, so it changes at half-time. Where teams start above and below each other, yours. */
@@ -124,7 +126,7 @@ function watch(m: Match) {
   const markPlan = () => {
     const side = m.tr === 0 ? 'atk' : 'def', t = m.sides[0][side], k = `${side}${!!t.eco}`, why = m.sides[0].why?.[t.id], key = [k, t.id, why, m.round].join(); if (key === marked) return; marked = key;
     for (const el of tools.querySelectorAll('[data-k]') as NodeListOf<HTMLElement>) { const now = el.dataset.k === k, auto = el.querySelector('option[value="auto"]'); el.classList.toggle('now', now); if (auto) auto.textContent = now && why ? `Auto: ${t.name}` : 'Auto'; }
-    planTag.style.setProperty('--c', shade(0)); planTag.replaceChildren(h('small', {}, `${t.eco ? 'Eco ' : ''}${side === 'atk' ? 'attack' : 'defence'} plan`.replace(/^./, (x) => x.toUpperCase()), why && h('i', {}, 'Auto')), h('b', {}, t.name), why ? h('span', { title: why }, why) : '');
+    planTag.style.setProperty('--c', shade(0)); planTag.replaceChildren(h('small', {}, `${side === 'atk' ? 'Terrorist' : 'Counter-Terrorist'}${t.eco ? ' eco' : ''} plan`, why && h('i', {}, 'Auto')), h('b', {}, t.name), why ? h('span', { title: why }, why) : '');
   };
   const other = () => (1 - left) as 0 | 1;
   /** Players left on each side, and who is on their own. */
@@ -191,7 +193,7 @@ function watch(m: Match) {
     if (m.over) { done = true; finish(m); return; }
     requestAnimationFrame(loop);
   };
-  app.replaceChildren(h('div', { class: 'match' }, board, h('div', { class: 'pitch' }, L, h('div', { class: 'stage' }, canvas, feed, call, cheer, buys), R), hist, tools));
+  app.replaceChildren(h('div', { class: 'match' }, board, h('div', { class: 'pitch', style: shape(m.arena) }, L, h('div', { class: 'stage' }, canvas, feed, call, cheer, buys), R), hist, tools));
   drawTools(); scrollTo(0, 0); requestAnimationFrame(loop);
 }
 /** Counts the result, then shows it. What it changed is worked out from how things stood before. */
@@ -200,8 +202,9 @@ function finish(m: Match) {
   C.finishDay(c, m); save(); app.replaceChildren(reportPage(ctx, m, them, was) as Node); scrollTo(0, 0);
 }
 
-// Right click does nothing in the game: no browser menu, and no accidental edits on the maps.
+// Right click does nothing in the game: no browser menu, and no accidental edits on the maps. Only the map editor uses it, to pick up what is there.
 addEventListener('contextmenu', (e) => e.preventDefault(), true);
-addEventListener('pointerdown', (e) => { if (e.button === 2) e.stopPropagation(); }, true);
+addEventListener('pointerdown', (e) => { if (e.button === 2 && !(e.target as Element).matches('.mapedit .table2 > canvas')) e.stopPropagation(); }, true);
+await loadShared();
 gate();
 if (import.meta.env.DEV) Object.assign(window, { C });

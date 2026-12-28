@@ -1,8 +1,9 @@
 // Everything between matches: the fictional world, seasons, money, training and transfers.
-import { ARENA, ARENAS, isArenaDef, problems, snap, type ArenaDef } from './maps.ts';
-import { PRESETS, ROLES, STATS, overall, rngFrom, useMaps, type Player, type Rng, type Stat, type Tactic } from './types.ts';
+import { ARENA, ARENAS, isArenaDef, pool, problems, snap, type ArenaDef, type Lane, type Pt } from './maps.ts';
+import { mark, type Shared, type SharedMap } from './share.ts';
+import { PRESETS, ROLES, STATS, overall, posts, rngFrom, useMaps, type Player, type Rng, type Spots, type Stat, type Tactic } from './types.ts';
 import { AUTO, autoPick, lean, learn, rating, scout, type Form, type Notes } from './auto.ts';
-import { empty, tally, valid, type PlanStats } from './stats.ts';
+import { changed, empty, tally, valid, type PlanStats } from './stats.ts';
 import { Match, type Buying, type Side } from './match.ts';
 
 export interface Team { id: number; name: string; tag: string; color: string; div: number; ids: number[]; money: number; fans: number; maps: Record<string, number>; won: number; lost: number; diff: number; cups: number; titles: number }
@@ -11,11 +12,15 @@ export interface Day { kind: 'league' | 'cup'; label: string; games: Fixture[]; 
 export interface Offer { player: number; team: number; fee: number }
 export interface News { day: string; text: string }
 export type Intensity = 'light' | 'normal' | 'hard';
+/** A map of your own. Once published, `key` proves it is yours, and `pub` is its number on the game server. */
+export type OwnMap = ArenaDef & { key?: string; pub?: number };
 export interface Career {
   v: 1; rng: { s: number }; season: number; day: number; days: Day[]; teams: Team[]; players: Record<number, Player>; free: number[]; me: number;
   tactics: Tactic[]; plan: Record<string, { atk: string; def: string; ecoAtk?: string; ecoDef?: string }>; listed: number[]; offers: Offer[]; news: News[]; intensity: Intensity; practice: string; buying: Buying; nextId: number;
-  /** Player-made maps. Unfinished ones, or ones switched off, stay out of matches. */
-  custom: (ArenaDef & { on: boolean })[];
+  /** The maps you made. They are for training, until an admin accepts them. */
+  custom: OwnMap[];
+  /** Spots you picked for holding A, the middle and B on each map. */
+  holds: Record<string, Spots>;
   /** How each plan has done, by plan id. */
   form: Record<string, Form>;
   /** What happened in the rounds each plan was used: in matches, and in the latest practice run. */
@@ -25,16 +30,22 @@ export interface Career {
   /** Set once the computer teams have home countries. */
   homes?: boolean;
 }
-/** Index 0 is the top. New managers start at the bottom, in Tier 4. */
-export const TIERS = ['Tier S', 'Tier 1', 'Tier 2', 'Tier 3', 'Tier 4'];
+/** Index 0 is the top. New managers start at the bottom, among the beginners of the Neighborhood. */
+export const TIERS = ['Tier S', 'Tier 1', 'Tier 2', 'Tier 3', 'Tier 4', 'Neighborhood'];
 const LAST = TIERS.length - 1;
+/** A tier's name inside a sentence. */
+const inTier = (i: number) => (i === LAST ? `the ${TIERS[i]}` : TIERS[i]);
 export const SQUAD_MAX = 8, SQUAD_MIN = 5;
-const SPONSOR = [13000, 8000, 4800, 2900, 1800], WIN = [6000, 3400, 2000, 1200, 700], PRIZE = [120000, 60000, 32000, 16000, 8000];
+const SPONSOR = [13000, 8000, 4800, 2900, 1800, 1200], WIN = [6000, 3400, 2000, 1200, 700, 450], PRIZE = [120000, 60000, 32000, 16000, 8000, 5000];
+/** How strong, rich and well known teams in each tier are when a career begins. */
+const LEVEL = [78, 69, 60, 52, 44, 36], MONEY = [500000, 220000, 110000, 60000, 30000, 12000], FANS = [70000, 26000, 9000, 3000, 900, 250];
 /** The best overall rating that will consider joining a team in each tier. */
-export const REACH = [99, 82, 74, 66, 58];
+export const REACH = [99, 82, 74, 66, 58, 50];
 
 // --- The fictional world -------------------------------------------------------
-const TEAMS = ['Northlight', 'Iron Herons', 'Night Ferry', 'Quartz Union', 'Low Orbit', 'Kilnworks', 'Tramline', 'Cobalt Yard', 'Halfmoon Club', 'Rookery', 'Parallel Nine', 'Monsoon Dept', 'Static Bloom', 'Undertow', 'Polar Shift', 'Dust Choir', 'Lucky Sparrow', 'Cinder Row', 'Tin Rocket', 'Violet Hour', 'Concrete Swans', 'Hexline', 'Bad Weather', 'Second Wind', 'Paper Lanterns', 'Granite Post', 'Slow Thunder', 'Copper Kites', 'Blue Hour Five', 'Loose Gravel', 'Winter Garden', 'Plain Sight', 'Harbour Nine', 'Glass Anchor', 'Third Rail Club', 'Orchard Lane', 'Silver Moth', 'Long Weekend', 'Border Collies'];
+const TEAMS = ['Northlight', 'Iron Herons', 'Night Ferry', 'Quartz Union', 'Low Orbit', 'Kilnworks', 'Tramline', 'Cobalt Yard', 'Halfmoon Club', 'Rookery', 'Parallel Nine', 'Monsoon Dept', 'Static Bloom', 'Undertow', 'Polar Shift', 'Dust Choir', 'Lucky Sparrow', 'Cinder Row', 'Tin Rocket', 'Violet Hour', 'Concrete Swans', 'Hexline', 'Bad Weather', 'Second Wind', 'Paper Lanterns', 'Granite Post', 'Slow Thunder', 'Copper Kites', 'Blue Hour Five', 'Loose Gravel', 'Winter Garden', 'Plain Sight', 'Harbour Nine', 'Glass Anchor', 'Third Rail Club', 'Orchard Lane', 'Silver Moth', 'Long Weekend', 'Border Collies', 'Night Market'];
+/** The Neighborhood: friends who just started. In a new career yours is the eighth. */
+const BEGINNERS = ['Corner Shop Five', 'Backyard Kings', 'Bus Stop Crew', 'Rooftop Mates', 'Garage Door', 'Sunday Socks', 'Basement Lights', 'Bicycle Bell'];
 const COLORS = ['#c2412d', '#1f5fa8', '#2d7a4b', '#8a4fa3', '#c77d0a', '#0f7f86', '#a83262', '#5a6b1f', '#4753b8', '#8a5a34'];
 const HEAD = ['vel', 'tor', 'kri', 'nax', 'ozu', 'bre', 'fen', 'quil', 'dra', 'mox', 'hal', 'jin', 'rus', 'sko', 'wex', 'yor', 'zem', 'lud', 'pav', 'gri', 'cal', 'nim', 'ash', 'ter', 'vok', 'lin', 'sab', 'dew', 'orr', 'pel'];
 const TAIL = ['k', 'dor', 'mi', 'tzo', 'vyn', 'lo', 'rek', 'sha', 'bit', 'nne', 'ox', 'ary', 'us', 'elle'];
@@ -84,20 +95,26 @@ function settle(c: Career) {
 }
 export function newCareer(name: string, tag: string, color: string, seed: number): Career {
   useMaps([]);
-  const c: Career = { v: 1, homes: true, custom: [], stats: {}, trials: {}, form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length, tactics: [], plan: {}, listed: [], offers: [], news: [], intensity: 'normal', practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
-  const r = rngFrom(c.rng), level = [78, 69, 60, 52, 44];
-  [...TEAMS, name].forEach((n, i) => {
-    const div = Math.floor(i / 8), mine = i === TEAMS.length, base = level[div] + bell(r) * 4 - (mine ? 1 : 0);
-    const home = mine ? '' : homeOf(r);
-    const ids = ROLES.map((role) => makePlayer(c, r, base + bell(r) * 4, role, r() < 0.75 ? home : '').id);
-    c.teams.push({ id: i, name: n, tag: mine ? tag : n.split(' ').map((w) => w[0]).join('').padEnd(3, n.slice(1).toUpperCase()).slice(0, 3).toUpperCase(), color: mine ? color : COLORS[i % COLORS.length], div, ids,
-      money: mine ? 40000 : [500000, 220000, 110000, 60000, 30000][div], fans: [70000, 26000, 9000, 3000, 900][div], maps: Object.fromEntries(ARENAS.map((a) => [a.id, Math.round(35 + r() * 45)])), won: 0, lost: 0, diff: 0, cups: 0, titles: 0 });
-  });
-  for (let i = 0; i < 45; i++) c.free.push(makePlayer(c, r, 36 + r() * 34, pick(r, ROLES)).id);
+  const c: Career = { v: 1, homes: true, custom: [], holds: {}, stats: {}, trials: {}, form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length + BEGINNERS.length - 1, tactics: [], plan: {}, listed: [], offers: [], news: [], intensity: 'normal', practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
+  const r = rngFrom(c.rng); [...TEAMS, ...BEGINNERS.slice(0, -1)].forEach((n, i) => found(c, r, n, Math.floor(i / 8))); found(c, r, name, LAST, { tag, color });
+  for (let i = 0; i < 45; i++) c.free.push(makePlayer(c, r, 32 + r() * 38, pick(r, ROLES)).id);
   for (const a of ARENAS) c.plan[a.id] = { atk: `${a.id}:Split A`, def: `${a.id}:Two, one, two` };
   schedule(c, r);
-  say(c, `${name} starts out in ${TIERS[LAST]}. Finish in the top two to climb.`);
+  say(c, `${name} starts out in ${inTier(LAST)}. Finish in the top two to climb.`);
   return c;
+}
+/** Founds a team and its five players. `own` is the name tag and colour of your team. */
+function found(c: Career, r: Rng, n: string, div: number, own?: { tag: string; color: string }) {
+  const i = c.teams.length, mine = !!own, base = LEVEL[div] + bell(r) * 4 - (mine ? 1 : 0);
+  const home = mine ? '' : homeOf(r), ids = ROLES.map((role) => makePlayer(c, r, base + bell(r) * 4, role, r() < 0.75 ? home : '').id);
+  c.teams.push({ id: i, name: n, tag: own ? own.tag : n.split(' ').map((w) => w[0]).join('').padEnd(3, n.slice(1).toUpperCase()).slice(0, 3).toUpperCase(), color: own ? own.color : COLORS[i % COLORS.length], div, ids,
+    money: mine ? 25000 : MONEY[div], fans: FANS[div], maps: Object.fromEntries(ARENAS.map((a) => [a.id, Math.round(35 + r() * 45)])), won: 0, lost: 0, diff: 0, cups: 0, titles: 0 });
+}
+/** Careers from before the Neighborhood: eight new teams join below Tier 4, with their season so far already played. Your team stays where it is. */
+function grow(c: Career) {
+  const r = rngFrom({ s: c.rng.s ^ 0x2545f491 }); for (const n of BEGINNERS) found(c, r, n, LAST);
+  const days = c.days.filter((d) => d.kind === 'league'); rounds(c, r, LAST, days);
+  for (const d of days) if (d.done) for (const x of d.games.slice(-4)) result(c, x, quick(c, r, c.teams[x.a], c.teams[x.b]));
 }
 
 // --- Seasons --------------------------------------------------------------------
@@ -105,21 +122,22 @@ const shuffle = <X>(r: Rng, xs: X[]) => { for (let i = xs.length - 1; i > 0; i--
 const CUP = ['Cup, first round', 'Cup, round of 32', 'Cup, round of 16', 'Cup quarter-final', 'Cup semi-final', 'Cup final'];
 function schedule(c: Career, r: Rng) {
   const league: Day[] = Array.from({ length: 14 }, (_, i) => ({ kind: 'league', label: `League round ${i + 1}`, games: [], done: false }));
-  for (let d = 0; d <= LAST; d++) {
-    const t = shuffle(r, c.teams.filter((x) => x.div === d).map((x) => x.id));
-    for (let i = 0; i < 7; i++) {
-      for (let k = 0; k < 4; k++) { const a = t[k], b = t[7 - k]; league[i].games.push({ a, b }); league[i + 7].games.push({ a: b, b: a }); }
-      t.splice(1, 0, t.pop()!); // circle method: the first team stays, the rest rotate
-    }
-  }
+  for (let d = 0; d <= LAST; d++) rounds(c, r, d, league);
   const cup = CUP.map((label): Day => ({ kind: 'cup', label, games: [], done: false }));
-  // The bottom two tiers play a first round; the eight winners join the other 24 teams.
-  const early = shuffle(r, c.teams.filter((t) => t.div >= LAST - 1).map((t) => t.id));
-  for (let i = 0; i < early.length; i += 2) cup[0].games.push({ a: early[i], b: early[i + 1] });
+  // The lower four tiers play a first round, against teams of about their own level. The winners join the top two.
+  for (const low of [LAST - 3, LAST - 1]) { const early = shuffle(r, c.teams.filter((t) => t.div === low || t.div === low + 1).map((t) => t.id)); for (let i = 0; i < early.length; i += 2) cup[0].games.push({ a: early[i], b: early[i + 1] }); }
   c.days = [];
   league.forEach((d, i) => { c.days.push(d); const k = [1, 3, 5, 8, 10, 12].indexOf(i); if (k >= 0) c.days.push(cup[k]); });
   c.day = 0;
   for (const t of c.teams) t.won = t.lost = t.diff = 0;
+}
+/** Everyone in a tier plays everyone else at home and away. */
+function rounds(c: Career, r: Rng, div: number, league: Day[]) {
+  const t = shuffle(r, c.teams.filter((x) => x.div === div).map((x) => x.id));
+  for (let i = 0; i < 7; i++) {
+    for (let k = 0; k < 4; k++) { const a = t[k], b = t[7 - k]; league[i].games.push({ a, b }); league[i + 7].games.push({ a: b, b: a }); }
+    t.splice(1, 0, t.pop()!); // circle method: the first team stays, the rest rotate
+  }
 }
 export const table = (c: Career, div: number) => c.teams.filter((t) => t.div === div).sort((a, b) => b.won - a.won || b.diff - a.diff || a.id - b.id);
 export const mine = (c: Career) => c.teams[c.me];
@@ -149,7 +167,9 @@ export const foe = (c: Career, g: Fixture) => c.teams[g.a === c.me ? g.b : g.a];
 
 // --- Matches ---------------------------------------------------------------------
 /** Tactics are kept in two lists: normal rounds, and eco rounds when the team is saving. */
-export const tacticsFor = (c: Career, map: string, side: 'atk' | 'def', eco = false) => [...c.tactics, ...PRESETS].filter((t) => t.map === map && t.side === side && !!t.eco === eco);
+export const tacticsFor = (c: Career, map: string, side: 'atk' | 'def', eco = false) => [...c.tactics, ...PRESETS].filter((t) => t.map === map && t.side === side && !!t.eco === eco).map((t) => ours(c, t));
+/** Ready-made plans use the spots you picked. Opponents never do. */
+const ours = (c: Career, t: Tactic): Tactic => { const own = c.holds[t.map]; return own && t.hold && !t.own ? { ...t, paths: posts(ARENA.get(t.map)!, t.hold, own) } : t; };
 const planKey = (side: 'atk' | 'def', eco: boolean) => eco ? (side === 'atk' ? 'ecoAtk' : 'ecoDef') : side;
 export const isAuto = (c: Career, map: string, side: 'atk' | 'def', eco = false) => c.plan[map]?.[planKey(side, eco)] === AUTO;
 /** The plan set for a kind of round. On Auto, that is the one doing best so far. */
@@ -172,7 +192,7 @@ const findPlan = (id: string) => PRESETS.find((t) => t.id === id);
 
 /** You ban one map, the opponent bans your best of the rest, and one of the last two is drawn. */
 export function draftMap(c: Career, ban: string): { map: string; theirBan: string } {
-  const g = myGame(c)!, them = foe(c, g), r = rngFrom(c.rng), left = ARENAS.map((a) => a.id).filter((m) => m !== ban);
+  const g = myGame(c)!, them = foe(c, g), r = rngFrom(c.rng), left = pool().map((a) => a.id).filter((m) => m !== ban);
   const theirBan = left.reduce((m, x) => (mine(c).maps[x] - them.maps[x] > mine(c).maps[m] - them.maps[m] ? x : m));
   return { map: pick(r, left.filter((m) => m !== theirBan)), theirBan };
 }
@@ -201,6 +221,12 @@ export function buildMatch(c: Career, map: string): Match {
   const m = new Match(map, sides, r); m.onRound = () => plan(m);
   return m;
 }
+/** Writes down a score, and counts it in the table. Gives back the winner and the loser. */
+function result(c: Career, x: Fixture, score: [number, number], league = true): [Team, Team] {
+  x.score = score; const [a, b] = score, w = c.teams[a > b ? x.a : x.b], l = c.teams[a > b ? x.b : x.a], diff = Math.abs(a - b);
+  if (league) { w.won++; w.diff += diff; l.lost++; l.diff -= diff; }
+  return [w, l];
+}
 function quick(c: Career, r: Rng, a: Team, b: Team): [number, number] {
   const p = 1 / (1 + Math.exp((strength(c, b) - strength(c, a)) / 13)), s: [number, number] = [0, 0];
   let goal = 13;
@@ -227,6 +253,14 @@ export function* rehearse(c: Career, t: Tactic, rounds: number): Generator<PlanS
 }
 /** After a change, the last practice result becomes the one to beat. `from` is the plan that was changed, `to` the new version. */
 export function retry(c: Career, from: string, to: string) { const s = c.trials[from]; if (s?.n) c.trials[to] = { ...empty(), before: [s.n, s.w] }; }
+/** Starts a new count for a plan that changed. Auto trusts its old record half as much. */
+export function restart(c: Career, id: string) { const s = c.stats[id], f = c.form[id]; retry(c, id, id); if (s && s.before?.[0] !== s.n) { changed(s); if (f) { f.e /= 2; f.s /= 2; } } }
+/** Changes the spots for holding A, the middle or B. Plans that use them start a new count. */
+export function setHold(c: Career, map: string, lane: Lane, spots: Pt[]) {
+  const own = { ...c.holds[map] }; if (spots.length) own[lane] = spots; else delete own[lane];
+  if (Object.keys(own).length) c.holds[map] = own; else delete c.holds[map];
+  for (const t of PRESETS) if (t.map === map && t.hold?.includes(lane)) restart(c, t.id);
+}
 /** Forgets a plan's record. */
 export function forget(c: Career, id: string) { delete c.form[id]; delete c.stats[id]; delete c.trials[id]; }
 /** Plays equal teams on a map, one match per step, so the page stays responsive. */
@@ -243,22 +277,27 @@ export function* balance(map: string, matches: number): Generator<{ atk: number;
 }
 
 // --- Player-made maps ----------------------------------------------------------------
-/** Puts the career's maps into play and repairs anything that pointed at an old version. */
+let shared: Shared = { off: [], maps: [] };
+/** Takes over what the game server says: the maps every player gets, and the built-in ones that are switched off. */
+export const setShared = (s: Shared) => { shared = s; };
+/** Puts all maps into play and repairs anything that pointed at an old version. Matches use the built-in and the accepted maps. Your own maps are for training, except for one that was accepted just as it is. */
 export function syncMaps(c: Career) {
-  useMaps(c.custom.filter((m) => m.on && !problems(m).length));
+  const own = c.custom.filter((m) => !problems(m).length), theirs = shared.maps.filter((s) => isArenaDef(s) && !problems(s).length), same = (s: SharedMap) => own.find((m) => `pub:${m.pub}` === s.id && mark(m) === s.mark), live = new Set(theirs.map((s) => same(s)?.id));
+  useMaps([...theirs.filter((s) => !same(s)), ...own], [...shared.off, ...own.filter((m) => !live.has(m.id)).map((m) => m.id)]);
   const r = rngFrom({ s: c.season * 31 + c.custom.length });
   for (const t of c.teams) for (const a of ARENAS) t.maps[a.id] ??= Math.round(20 + r() * 30);
-  if (!ARENA.has(c.practice)) c.practice = ARENAS[0].id;
+  if (!pool().some((a) => a.id === c.practice)) c.practice = pool()[0].id;
   for (const t of c.tactics) { const a = ARENA.get(t.map); if (a) { t.paths = t.paths.map((l) => l.map((q) => ({ ...snap(a, q), ...(q.w ? { w: q.w } : {}) }))); t.nades = t.nades.map((n) => ({ ...n, at: snap(a, n.at) })); } }
+  for (const [id, own] of Object.entries(c.holds)) { const a = ARENA.get(id); if (a) for (const l of Object.keys(own) as Lane[]) own[l] = own[l]!.map((q) => snap(a, q)); }
 }
-export function saveMap(c: Career, d: ArenaDef, on: boolean) {
-  const i = c.custom.findIndex((m) => m.id === d.id), next = { ...d, custom: true, on };
+export function saveMap(c: Career, d: OwnMap) {
+  const i = c.custom.findIndex((m) => m.id === d.id), next = { ...d, custom: true };
   if (i < 0) c.custom.push(next); else c.custom[i] = next;
   syncMaps(c);
 }
 export function deleteMap(c: Career, id: string) {
   c.custom = c.custom.filter((m) => m.id !== id); c.tactics = c.tactics.filter((t) => t.map !== id);
-  delete c.plan[id]; for (const l of [c.form, c.stats, c.trials]) for (const k of Object.keys(l)) if (k.startsWith(`${id}:`)) delete l[k]; for (const k of Object.keys(c.notes)) if (k.endsWith(`:${id}`)) delete c.notes[k]; for (const t of c.teams) delete t.maps[id];
+  delete c.plan[id]; delete c.holds[id]; for (const l of [c.form, c.stats, c.trials]) for (const k of Object.keys(l)) if (k.startsWith(`${id}:`)) delete l[k]; for (const k of Object.keys(c.notes)) if (k.endsWith(`:${id}`)) delete c.notes[k]; for (const t of c.teams) delete t.maps[id];
   syncMaps(c);
 }
 
@@ -266,9 +305,8 @@ export function finishDay(c: Career, m: Match | null) {
   const r = rngFrom(c.rng), d = today(c)!, me = mine(c), g = myGame(c);
   if (g && !m) throw new Error('Today has a match to play first.');
   for (const x of d.games) {
-    if (x === g) { x.score = g.a === c.me ? [...m!.score] : [m!.score[1], m!.score[0]]; x.map = m!.arena.id; } else x.score = quick(c, r, c.teams[x.a], c.teams[x.b]);
-    const [w, l] = x.score[0] > x.score[1] ? [c.teams[x.a], c.teams[x.b]] : [c.teams[x.b], c.teams[x.a]];
-    if (d.kind === 'league') { const diff = Math.abs(x.score[0] - x.score[1]); w.won++; w.diff += diff; l.lost++; l.diff -= diff; }
+    if (x === g) x.map = m!.arena.id;
+    const [w, l] = result(c, x, x === g ? (g.a === c.me ? [...m!.score] : [m!.score[1], m!.score[0]]) : quick(c, r, c.teams[x.a], c.teams[x.b]), d.kind === 'league');
     w.money += WIN[w.div]; w.fans = Math.round(w.fans * 1.03 + 40); l.fans = Math.round(l.fans * 0.99);
   }
   if (g && m) {
@@ -287,7 +325,7 @@ export function finishDay(c: Career, m: Match | null) {
 }
 function cupNext(c: Career, d: Day, r: Rng) {
   let winners = d.games.map((x) => (x.score![0] > x.score![1] ? x.a : x.b)), next = c.days.slice(c.day + 1).find((x) => x.kind === 'cup');
-  if (next && d.label === CUP[0]) winners = shuffle(r, [...winners, ...c.teams.filter((t) => t.div < LAST - 1).map((t) => t.id)]);
+  if (next && d.label === CUP[0]) { const in1 = new Set(d.games.flatMap((x) => [x.a, x.b])); winners = shuffle(r, [...winners, ...c.teams.filter((t) => !in1.has(t.id)).sort((a, b) => a.div - b.div).slice(0, 32 - winners.length).map((t) => t.id)]); }
   if (next) { for (let i = 0; i < winners.length; i += 2) next.games.push({ a: winners[i], b: winners[i + 1] }); if (winners.includes(c.me)) mine(c).money += 1500; return; }
   const w = c.teams[winners[0]];
   w.cups++; w.money += 40000;
@@ -406,20 +444,23 @@ function endSeason(c: Career, r: Rng) {
   // Older players retire from free agency and newcomers take their place.
   c.free = c.free.filter((id) => { const out = c.players[id].age > 33; if (out) delete c.players[id]; return !out; });
   for (const t of c.teams) if (t.id !== c.me) for (const p of squad(c, t)) if (p.age > 34) { t.ids.splice(t.ids.indexOf(p.id), 1, makePlayer(c, r, overall(p) - 2, p.role, p.country).id); delete c.players[p.id]; }
-  while (c.free.length < 45) { const p = makePlayer(c, r, 36 + r() * 32, pick(r, ROLES)); p.age = 17 + Math.floor(r() * 5); c.free.push(p.id); }
+  while (c.free.length < 45) { const p = makePlayer(c, r, 32 + r() * 36, pick(r, ROLES)); p.age = 17 + Math.floor(r() * 5); c.free.push(p.id); }
   c.season++;
   schedule(c, r);
-  say(c, `You finished ${place} of 8 in ${TIERS[from]}. ${now < from ? `Promoted to ${TIERS[now]}!` : now > from ? `Relegated to ${TIERS[now]}.` : `Another season in ${TIERS[now]}.`}`);
+  say(c, `You finished ${place} of 8 in ${inTier(from)}. ${now < from ? `Promoted to ${inTier(now)}!` : now > from ? `Relegated to ${inTier(now)}.` : `Another season in ${inTier(now)}.`}`);
 }
 
 // --- Saves --------------------------------------------------------------------------
 export function parseSave(text: string): Career {
   const c = JSON.parse(text) as Career;
-  const ok = c?.v === 1 && Array.isArray(c.teams) && c.teams.length === 40 && Array.isArray(c.days) && c.players && c.teams.every((t) => /^#[0-9a-f]{6}$/i.test(t.color) && t.ids.every((i) => c.players[i]));
+  const ok = c?.v === 1 && Array.isArray(c.teams) && [40, TIERS.length * 8].includes(c.teams.length) && Array.isArray(c.days) && c.players && c.teams.every((t) => /^#[0-9a-f]{6}$/i.test(t.color) && t.ids.every((i) => c.players[i]));
   if (!ok) throw new Error('That file is not a Management Strike save.');
   // Saves from before grenades and custom maps.
   c.custom = (Array.isArray(c.custom) ? c.custom : []).filter(isArenaDef);
   c.tactics = c.tactics.filter((t) => Array.isArray(t.paths) && t.paths.length === 5).map((t) => ({ ...t, nades: Array.isArray(t.nades) ? t.nades : [] }));
+  // Spots used to be placed in the map editor. They moved to Tactics.
+  const spots = (o: any): Spots => Object.fromEntries((['A', 'M', 'B'] as const).map((l) => [l, (Array.isArray(o?.[l]) ? o[l] : []).filter((q: any) => Number.isFinite(q?.x) && Number.isFinite(q?.y)).slice(0, 4)]).filter(([, l]) => l.length));
+  c.holds = Object.fromEntries((c.holds ? Object.entries(c.holds) : c.custom.map((m) => [m.id, m.holds] as const)).map(([id, o]) => [id, spots(o)]));
   // Saves from before the full economy.
   if (!['auto', 'save', 'force'].includes(c.buying)) c.buying = 'auto';
   // Saves from before Auto tactics start with a clean record.
@@ -428,6 +469,7 @@ export function parseSave(text: string): Career {
   // Saves from before plan statistics start counting now.
   const good = (l: unknown) => Object.fromEntries(Object.entries(l ?? {}).filter(([, s]) => valid(s))); c.stats = good(c.stats); c.trials = good(c.trials);
   if (!c.homes) settle(c);
+  if (c.teams.length < TIERS.length * 8) grow(c);
   syncMaps(c);
   return c;
 }

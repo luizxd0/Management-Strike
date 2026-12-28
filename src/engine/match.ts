@@ -1,6 +1,6 @@
 // The match itself: a 10 Hz simulation of ten players. The viewer only draws this,
 // so a watched match and an instant result are the same thing.
-import { ARENA, MW, clear, dist, heading, inSite, isOpen, siteCentre, slide, snap, walkDist, type Arena, type Pt, type Site } from './maps.ts';
+import { ARENA, clear, dist, flat, free, heading, inSite, isOpen, joined, joins, jump, onStairs, setDoor, siteCentre, slide, snap, walkDist, withDoors, type Arena, type Pt, type Site } from './maps.ts';
 import { BACKSTAB, BLAST, DEFUSE, FIRE, FUSE, GUNS, HEAR, HELMET, KEVLAR, KIT, NADE_INFO, NADES_MAX, PAY, PLANT, WALK, nadeCost, type Gun, type GunId } from './gear.ts';
 import type { Nade, Player, Rng, Tactic } from './types.ts';
 
@@ -16,21 +16,21 @@ export type Buying = 'auto' | 'save' | 'force';
 export interface Side { name: string; tag: string; color: string; players: Player[]; know: number; atk: Tactic; def: Tactic; buying: Buying; /** Plans to switch to when saving. */ eco?: { atk: Tactic; def: Tactic }; /** Why Auto chose each plan, by plan id. */ why?: Record<string, string> }
 export interface Held { gun: Gun; mag: number; spare: number }
 export interface Fighter {
-  p: Player; team: 0 | 1; slot: number; x: number; y: number; px: number; py: number; ang: number;
+  p: Player; team: 0 | 1; slot: number; x: number; y: number; /** 1 on the floor below, 2 on the upper floor. */ z: number; px: number; py: number; ang: number;
   hp: number; armor: number; helmet: boolean; kit: boolean; main: Held | null; side: Held;
   /** The gun in hand. */ gun: Gun; reload: number; spray: number; nades: Nade[]; thrown: Set<number>; busy: number; wait: number;
   money: number; income: number; bought: { item: string; cost: number }[]; moving: boolean;
   target: Fighter | null; react: number; cool: number; blind: number; leg: number; post: Pt | null; rotateAt: number; rotateTo: Site | null;
   k: number; d: number; dmg: number; shift: Pt;
   /** Walking, so silent. */ quiet: boolean; facing: number; stalk: Fighter | null; sized: Fighter | null;
-  /** The way to a spot out of the enemy's sight, while reloading. */ cover: Pt[] | null; /** The enemy they last made that choice about. */ spooked: Fighter | null; /** Hits taken in a row from standing in fire. */ burn: number;
+  /** The way to a spot out of the enemy's sight, while reloading. */ cover: Pt[] | null; /** The enemy they last made that choice about. */ spooked: Fighter | null; /** Hits taken in a row from standing in fire. */ burn: number; /** The last jump onto or off a box: when it began, from which cell to which, and whether it went up. */ leap: { t: number; from: number; to: number; up: boolean } | null;
 }
-export interface Noise { x: number; y: number; t: number; by: Fighter; heard: boolean }
+export interface Noise { x: number; y: number; z: number; t: number; by: Fighter; heard: boolean }
 export interface Shot { a: Pt; b: Pt; t: number; hit: boolean; by: Fighter; gun: GunId }
 export interface Kill { t: number; round: number; by: Fighter; who: Fighter; gun: GunId | Nade; head: boolean }
 /** Something worth a cheer: four or five kills in a round, or winning it alone against `n`. */
 export interface Feat { kind: '4K' | 'Ace' | 'Clutch'; by: Fighter; round: number; t: number; n: number }
-export interface Drop { x: number; y: number; held: Held | null; kit: boolean; nade: Nade | null }
+export interface Drop { x: number; y: number; z?: number; held: Held | null; kit: boolean; nade: Nade | null }
 export interface Economy { kind: string; value: number; loss: number }
 const full = (gun: Gun): Held => ({ gun, mag: gun.mag, spare: gun.spare });
 export const inHand = (f: Fighter): Held => (f.main && f.gun === f.main.gun ? f.main : f.side);
@@ -39,16 +39,21 @@ export interface Flying { kind: Nade; from: Pt; to: Pt; t0: number; t1: number; 
 export interface Round { winner: 0 | 1; how: string; side: 'atk' | 'def'; plan: [string, string]; value: [number, number];
   /** Whether the bomb went down, who got the first kill, and for the first team: kills by place in the five, and who fell where, in order. */
   planted: boolean; first: 0 | 1 | null; kills: number[]; falls: [slot: number, x: number, y: number][] }
-export interface Blast { kind: Nade | 'charge'; x: number; y: number; t: number }
-interface Charge { state: 'held' | 'down' | 'set'; x: number; y: number; by: Fighter | null; t: number; work: number }
+export interface Blast { kind: Nade | 'charge'; x: number; y: number; z: number; t: number }
+/** Seconds it takes to push a door open. */
+export const SWING = 0.5;
+/** How long a jump onto a box takes, and how much of it goes by before the feet leave the ground. */
+export const LEAP = 0.5; const CROUCH = 0.2;
+interface Charge { state: 'held' | 'down' | 'set'; x: number; y: number; z: number; by: Fighter | null; t: number; work: number }
 
 export class Match {
   arena: Arena; sides: [Side, Side]; rng: Rng;
+  /** Doors pushed open this round: when, and whether the one who did came from the side the door faces. */ doors: ({ t: number; front: boolean } | undefined)[] = [];
   f: Fighter[] = []; score: [number, number] = [0, 0]; log: Round[] = [];
   /** The attacking team in the round being shown, including its last seconds. */
   tr: 0 | 1 = 0;
   t = 0; clock = 0; phase: 'live' | 'set' | 'end' = 'live'; endT = 0; winner: 0 | 1 | null = null; message = '';
-  charge: Charge = { state: 'held', x: 0, y: 0, by: null, t: 0, work: 0 };
+  charge: Charge = { state: 'held', x: 0, y: 0, z: 0, by: null, t: 0, work: 0 };
   shots: Shot[] = []; kills: Kill[] = []; smokes: (Pt & { until: number; t: number })[] = []; fires: (Pt & { until: number; t: number; by: Fighter; r: number })[] = []; air: Flying[] = []; blasts: Blast[] = []; lastThrow: [number, number] = [-9, -9];
   seen: [Map<Fighter, Pt & { t: number }>, Map<Fighter, Pt & { t: number }>] = [new Map(), new Map()];
   /** What each team has heard but not seen: the place is only roughly right. */
@@ -59,10 +64,10 @@ export class Match {
   go = false; first: 0 | 1; losses: [number, number] = [1, 1]; drops: Drop[] = []; pickups: { t: number; by: Fighter; what: string }[] = []; economy: [Economy, Economy] = [{ kind: '', value: 0, loss: 0 }, { kind: '', value: 0, loss: 0 }];
 
   constructor(map: string, sides: [Side, Side], rng: Rng, first?: 0 | 1) {
-    this.arena = ARENA.get(map)!; this.sides = sides; this.rng = rng; this.first = first ?? (rng() < 0.5 ? 0 : 1);
+    this.arena = withDoors(ARENA.get(map)!); this.sides = sides; this.rng = rng; this.first = first ?? (rng() < 0.5 ? 0 : 1);
     sides.forEach((s, team) => s.players.forEach((p, slot) => this.f.push({
-      p, team: team as 0 | 1, slot, x: 0, y: 0, px: 0, py: 0, ang: 0, hp: 0, armor: 0, helmet: false, kit: false, main: null, side: full(GUNS.glock), gun: GUNS.glock, reload: 0, spray: 0, nades: [], thrown: new Set(), busy: 0, wait: 0, money: PAY.start, income: 0, bought: [], moving: false,
-      target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, rotateAt: 0, rotateTo: null, k: 0, d: 0, dmg: 0, shift: { x: 0, y: 0 }, quiet: false, facing: 0, stalk: null, sized: null, cover: null, spooked: null, burn: 0 })));
+      p, team: team as 0 | 1, slot, x: 0, y: 0, z: 0, px: 0, py: 0, ang: 0, hp: 0, armor: 0, helmet: false, kit: false, main: null, side: full(GUNS.glock), gun: GUNS.glock, reload: 0, spray: 0, nades: [], thrown: new Set(), busy: 0, wait: 0, money: PAY.start, income: 0, bought: [], moving: false,
+      target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, leap: null, rotateAt: 0, rotateTo: null, k: 0, d: 0, dmg: 0, shift: { x: 0, y: 0 }, quiet: false, facing: 0, stalk: null, sized: null, cover: null, spooked: null, burn: 0 })));
     this.startRound();
   }
   get round() { return this.log.length; }
@@ -73,6 +78,7 @@ export class Match {
   stat(f: Fighter, s: keyof Player['stats']) { return f.p.stats[s] * (0.86 + 0.14 * f.p.energy / 100); }
 
   private startRound() {
+    this.doors = []; this.arena.doors.forEach((_, i) => setDoor(this.arena, i, false));
     this.alone = [0, 0]; this.onRound?.();
     const a = this.arena, atk = this.attackers;
     this.tr = atk;
@@ -85,13 +91,13 @@ export class Match {
       // Survivors keep everything, with fresh magazines.
       if (f.main) f.main = full(f.main.gun);
       f.side = full(f.side.gun); f.bought = []; f.income = 0; f.reload = 0; f.spray = 0;
-      const s = f.team === atk ? a.atk : a.def, q = snap(a, { x: s.x + [0, 1.6, -1.6, 0.8, -0.8][f.slot], y: s.y + [0, -1.4, 1.2, 2.2, -2.2][f.slot] });
-      Object.assign(f, { ...q, px: q.x, py: q.y, hp: 100, thrown: new Set<number>(), busy: 0, wait: 0, target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, rotateAt: 0, rotateTo: null, moving: false, quiet: false, stalk: null, sized: null, cover: null, spooked: null, burn: 0, shift: { x: (this.rng() - 0.5) * 4, y: (this.rng() - 0.5) * 4 }, ang: Math.atan2(20 - q.y, 32 - q.x) });
+      const s = f.team === atk ? a.atk : a.def, q = snap(a, { x: s.x + [0, 1.6, -1.6, 0.8, -0.8][f.slot], y: s.y + [0, -1.4, 1.2, 2.2, -2.2][f.slot], z: s.z });
+      Object.assign(f, { ...q, z: q.z ?? 0, px: q.x, py: q.y, hp: 100, thrown: new Set<number>(), busy: 0, wait: 0, target: null, react: 0, cool: 0, blind: 0, leg: 0, post: null, leap: null, rotateAt: 0, rotateTo: null, moving: false, quiet: false, stalk: null, sized: null, cover: null, spooked: null, burn: 0, shift: { x: (this.rng() - 0.5) * 4, y: (this.rng() - 0.5) * 4 }, ang: Math.atan2(a.h / 2 - q.y, a.w / 2 - q.x) });
     }
     this.buy(0); this.buy(1);
     this.t = 0; this.clock = ROUND; this.phase = 'live'; this.winner = null; this.message = ''; this.go = false;
     this.shots = []; this.smokes = []; this.fires = []; this.air = []; this.blasts = []; this.lastThrow = [-9, -9]; this.seen = [new Map(), new Map()]; this.heard = [new Map(), new Map()]; this.noises = [];
-    this.charge = { state: 'held', x: 0, y: 0, by: this.f.find((f) => f.team === atk && f.slot === 2)!, t: 0, work: 0 };
+    this.charge = { state: 'held', x: 0, y: 0, z: 0, by: this.f.find((f) => f.team === atk && f.slot === 2)!, t: 0, work: 0 };
   }
 
   private rifle(f: Fighter) { return f.team === this.attackers ? GUNS.ak47 : f.p.id % 2 ? GUNS.m4a1 : GUNS.m4a4; }
@@ -160,6 +166,7 @@ export class Match {
     if (turn > Math.PI) turn = Math.PI * 2 - turn;
     if (turn > 1 && d > 3) return false;
     for (const s of this.smokes) {
+      if ((s.z ?? 0) !== f.z && (s.z ?? 0) !== e.z) continue;
       const k = Math.max(0, Math.min(1, ((s.x - f.x) * (e.x - f.x) + (s.y - f.y) * (e.y - f.y)) / (d * d || 1)));
       if (d > 2 && Math.hypot(f.x + (e.x - f.x) * k - s.x, f.y + (e.y - f.y) * k - s.y) < SMOKE_R) return false;
     }
@@ -176,6 +183,7 @@ export class Match {
       return true;
     }
     const up = this.f.filter((f) => f.hp > 0);
+    this.doors.forEach((d, i) => { if (d && this.t - d.t >= SWING * 0.6) setDoor(this.arena, i, true); });
     this.smokes = this.smokes.filter((s) => s.until > this.t); this.fires = this.fires.filter((s) => s.until > this.t);
     for (const n of this.air.filter((x) => x.t1 <= this.t)) this.land(n);
     this.air = this.air.filter((x) => x.t1 > this.t);
@@ -192,17 +200,19 @@ export class Match {
   /** Running feet carry; walking ones do not. Anyone in range learns roughly where the runner is. */
   private listen(up: Fighter[]) {
     this.noises = this.noises.filter((n) => this.t - n.t < 1);
-    for (const f of up) if (f.moving && !f.quiet && f.hp > 0) {
-      let heard = false;
-      for (const e of up) if (e.team !== f.team && e.hp > 0) {
-        const d = dist(e, f);
-        if (d > HEAR.open || (d > HEAR.wall && !clear(this.arena, e, f))) continue;
-        heard = true;
-        const off = 0.6 + d * (0.2 - this.stat(e, 'strategy') * 0.0012), old = this.heard[e.team].get(f);
-        if (!old || this.t - old.t > 0.3) this.heard[e.team].set(f, { x: f.x + (this.rng() - 0.5) * off, y: f.y + (this.rng() - 0.5) * off, t: this.t });
-      }
-      this.noises.push({ x: f.x, y: f.y, t: this.t, by: f, heard });
+    for (const f of up) if (f.moving && !f.quiet && f.hp > 0) this.carry(f, up);
+  }
+  /** Lets everyone in range hear one player. */
+  private carry(f: Fighter, up: Fighter[]) {
+    let heard = false;
+    for (const e of up) if (e.team !== f.team && e.hp > 0) {
+      const d = dist(e, f);
+      if (d > HEAR.open || (d > HEAR.wall && !clear(this.arena, e, f))) continue;
+      heard = true;
+      const off = 0.6 + d * (0.2 - this.stat(e, 'strategy') * 0.0012), old = this.heard[e.team].get(f);
+      if (!old || this.t - old.t > 0.3) this.heard[e.team].set(f, { x: f.x + (this.rng() - 0.5) * off, y: f.y + (this.rng() - 0.5) * off, z: f.z, t: this.t });
     }
+    this.noises.push({ x: f.x, y: f.y, z: f.z, t: this.t, by: f, heard });
   }
   /** The freshest footsteps this player personally could have heard. */
   private ear(f: Fighter, age: number): (Pt & { t: number }) | undefined {
@@ -236,22 +246,24 @@ export class Match {
   }
   /** The way to the closest spot, other than this one, that is free of fire and passes a check. */
   private nearest(f: Fighter, good: (q: Pt) => boolean, reach: number): Pt[] | null {
-    const a = this.arena, from = Math.floor(f.y) * MW + Math.floor(f.x), back = new Map<number, number>([[from, -1]]), queue = [from];
+    const a = this.arena, W = a.w, N = W * a.h, from = f.z * N + Math.floor(f.y) * W + Math.floor(f.x), back = new Map<number, number>([[from, -1]]), queue = [from];
+    const spot = (k: number): Pt => ({ x: ((k % N) % W) + 0.5, y: Math.floor((k % N) / W) + 0.5, z: Math.floor(k / N) });
     for (let i = 0; i < queue.length; i++) {
-      const k = queue[i], q = { x: (k % MW) + 0.5, y: Math.floor(k / MW) + 0.5 };
+      const k = queue[i], q = spot(k);
       if (Math.abs(q.x - f.x) + Math.abs(q.y - f.y) > reach) continue;
-      if (i && good(q) && !this.fires.some((x) => dist(x, q) < x.r + 0.5)) { const way: Pt[] = []; for (let n = k; n !== from; n = back.get(n)!) way.unshift({ x: (n % MW) + 0.5, y: Math.floor(n / MW) + 0.5 }); return way; }
-      for (const n of [k + 1, k - 1, k + MW, k - MW]) if (!back.has(n) && isOpen(a, (n % MW) + 0.5, Math.floor(n / MW) + 0.5)) { back.set(n, k); queue.push(n); }
+      if (i && good(q) && !this.fires.some((x) => dist(x, q) < x.r + 0.5)) { const way: Pt[] = []; for (let n = k; n !== from; n = back.get(n)!) way.unshift(spot(n)); return way; }
+      for (const [i, n] of [k + 1, k - 1, k + W, k - W].entries()) if (!back.has(n) && a.open[n] && !(a.block && (a.block[k] >> i) & 1)) { back.set(n, k); queue.push(n); }
+      if (a.floors > 1) for (const n of joins(a, k)) if (!back.has(n)) { back.set(n, k); queue.push(n); }
     }
     return null;
   }
   /** Runs for cover, then waits there facing the danger until the gun is ready. */
   private duck(f: Fighter) {
     const a = this.arena, way = f.cover!;
-    while (way.length > 1 && clear(a, f, way[1])) way.shift(); // cut corners where the way is open
-    const to = way[0], l = dist(f, to), danger = f.target ?? this.lastCall(f) ?? this.ear(f, 5);
-    if (l > 0.15) { const move = Math.min(l, SPEED * f.gun.pace * DT); Object.assign(f, slide(a, f, f.x + ((to.x - f.x) / l) * move, f.y + ((to.y - f.y) / l) * move)); f.moving = true; f.quiet = false; f.ang = Math.atan2(to.y - f.y, to.x - f.x) || f.ang; }
-    else if (way.length > 1) way.shift();
+    while (way.length > 1 && (way[1].z ?? 0) === f.z && free(a, f, way[1])) way.shift(); // cut corners where the way is open
+    const to = way[0], l = flat(f, to), danger = f.target ?? this.lastCall(f) ?? this.ear(f, 5);
+    if (l > 0.15) { const move = Math.min(l, SPEED * f.gun.pace * DT); this.walk(f, to, f.x + ((to.x - f.x) / l) * move, f.y + ((to.y - f.y) / l) * move); f.quiet = false; f.ang = Math.atan2(to.y - f.y, to.x - f.x) || f.ang; }
+    else if (way.length > 1) { way.shift(); if (onStairs(a, f)) f.z = way[0].z ?? 0; }
     else if (danger) f.ang = Math.atan2(danger.y - f.y, danger.x - f.x);
   }
 
@@ -271,7 +283,7 @@ export class Match {
       if (ear && this.t - ear.t < 1.2 && dist(f, best) < HEAR.open) f.react -= 0.12; // heard them coming
     }
     f.target = best;
-    if (best) this.seen[f.team].set(best, { x: best.x, y: best.y, t: this.t });
+    if (best) this.seen[f.team].set(best, { x: best.x, y: best.y, z: best.z, t: this.t });
   }
 
   private act(f: Fighter) {
@@ -357,9 +369,32 @@ export class Match {
       return true;
     }
     // Creep up on someone standing still; run down someone who is moving anyway.
-    const h = heading(this.arena, f, e), l = dist(f, h) || 1, move = Math.min(l, SPEED * DT * (e.moving || dry ? 1 : WALK));
-    Object.assign(f, slide(this.arena, f, f.x + ((h.x - f.x) / l) * move, f.y + ((h.y - f.y) / l) * move)); f.moving = true; f.quiet = !e.moving && !dry;
+    const h = heading(this.arena, f, e), l = flat(f, h) || 1, move = Math.min(l, SPEED * DT * (e.moving || dry ? 1 : WALK));
+    this.walk(f, h, f.x + ((h.x - f.x) / l) * move, f.y + ((h.y - f.y) / l) * move); f.quiet = !e.moving && !dry;
     return true;
+  }
+  /** One step towards a place. Stairs are where the floor can change. */
+  private walk(f: Fighter, to: Pt, x: number, y: number) {
+    if (joined(this.arena, f, to.z ?? 0)) f.z = to.z ?? 0;
+    const q = slide(this.arena, f, x, y); if (this.arena.doors.length && this.push(f, q)) return; if (this.arena.climb && this.leap(f, q)) return;
+    Object.assign(f, q); f.moving = true;
+  }
+  /** Jumps onto a box, from there onto high ground, or back down. True while the player gets ready for it. Others hear them land. */
+  private leap(f: Fighter, q: Pt): boolean {
+    const a = this.arena; if (f.z) return false; const from = Math.floor(f.y) * a.w + Math.floor(f.x), to = Math.floor(q.y) * a.w + Math.floor(q.x), way = from === to ? 0 : jump(a, from, to); if (!way) return false;
+    if (f.leap?.from !== from || f.leap.to !== to || this.t - f.leap.t > 1) { f.leap = { t: this.t, from, to, up: way > 0 }; this.carry(f, this.f.filter((e) => e.hp > 0)); }
+    return way > 0 && this.t - f.leap.t < CROUCH;
+  }
+  /** Pushes open a closed door on the way. True while it is still swinging, so the player waits for it. */
+  private push(f: Fighter, q: Pt): boolean {
+    const a = this.arena, l = flat(f, q); if (!l) return false;
+    for (const [i, d] of a.doors.entries()) {
+      const was = this.doors[i]; if (d.z !== f.z || (was && this.t - was.t >= SWING)) continue;
+      if (![0, 0.45, 0.9].some((k) => { const s = (l + k) / l; return d.cells.includes(f.z * a.w * a.h + Math.floor(f.y + (q.y - f.y) * s) * a.w + Math.floor(f.x + (q.x - f.x) * s)); })) continue;
+      if (!was) { const t = (d.p.a * Math.PI) / 180; this.doors[i] = { t: this.t, front: (f.y - d.p.y) * Math.cos(t) - (f.x - d.p.x) * Math.sin(t) > 0 }; this.carry(f, this.f.filter((e) => e.hp > 0)); }
+      return true;
+    }
+    return false;
   }
   private swap(f: Fighter, to: Held) { f.cover = null; f.gun = to.gun; f.busy = this.t + 0.4; f.reload = 0; f.spray = 0; }
 
@@ -388,7 +423,7 @@ export class Match {
   /** Like Counter-Strike, the dead leave their best gun, their best grenade and their kit. */
   private spill(e: Fighter) {
     const nade = (['molotov', 'smoke', 'he', 'flash'] as const).find((k) => e.nades.includes(k)) ?? null, turn = this.rng() * 6.28;
-    const put = (d: Partial<Drop>, a: number) => { const x = e.x + Math.cos(a) * 0.95, y = e.y + Math.sin(a) * 0.95, ok = isOpen(this.arena, x, y); this.drops.push({ x: ok ? x : e.x, y: ok ? y : e.y, held: null, kit: false, nade: null, ...d }); };
+    const put = (d: Partial<Drop>, a: number) => { const x = e.x + Math.cos(a) * 0.95, y = e.y + Math.sin(a) * 0.95, ok = isOpen(this.arena, x, y, e.z); this.drops.push({ x: ok ? x : e.x, y: ok ? y : e.y, z: e.z, held: null, kit: false, nade: null, ...d }); };
     put({ held: e.main ?? e.side }, turn);
     if (nade) put({ nade }, turn + 2.1);
     if (e.kit) put({ kit: true }, turn + 4.2);
@@ -400,7 +435,7 @@ export class Match {
     const nerve = mates < foes ? 0.5 + this.stat(f, 'nerve') * 0.006 : 1, recoil = 1 / (1 + Math.max(0, f.spray - 4) * 0.02);
     const chance = Math.max(0.02, Math.min(0.93, (g.acc - g.fall * d) * (0.7 + this.stat(f, 'aim') * 0.0045) * nerve * recoil * (e.moving ? 0.86 : 1) * (f.moving ? (g.kind === 'pistol' || g.kind === 'smg' ? 0.9 : 0.7) : 1)));
     const hit = this.rng() < chance, miss = hit ? 0 : 0.7;
-    this.shots.push({ a: { x: f.x, y: f.y }, b: { x: e.x + (this.rng() - 0.5) * miss * 2, y: e.y + (this.rng() - 0.5) * miss * 2 }, t: this.t, hit, by: f, gun: g.id });
+    this.shots.push({ a: { x: f.x, y: f.y, z: f.z }, b: { x: e.x + (this.rng() - 0.5) * miss * 2, y: e.y + (this.rng() - 0.5) * miss * 2, z: e.z }, t: this.t, hit, by: f, gun: g.id });
     if (this.shots.length > 90) this.shots.shift();
     if (!hit) return;
     // Armour covers the body, a helmet covers the head, and nothing covers the legs.
@@ -428,7 +463,7 @@ export class Match {
     if (this.alive(e.team).length === 1) this.alone[e.team] = this.alive((1 - e.team) as 0 | 1).length;
     this.spill(e);
     this.seen[(1 - e.team) as 0 | 1].delete(e); this.heard[(1 - e.team) as 0 | 1].delete(e);
-    if (this.charge.by === e) { if (this.charge.state === 'held') Object.assign(this.charge, { state: 'down', x: e.x, y: e.y }); this.charge.by = null; this.charge.work = 0; }
+    if (this.charge.by === e) { if (this.charge.state === 'held') Object.assign(this.charge, { state: 'down', x: e.x, y: e.y, z: e.z }); this.charge.by = null; this.charge.work = 0; }
   }
 
   private pay(f: Fighter, n: number) { const was = f.money; f.money = Math.min(PAY.max, f.money + n); f.income += f.money - was; }
@@ -440,13 +475,13 @@ export class Match {
     f.quiet = this.sneaks(f);
     speed *= f.gun.pace * (f.quiet ? WALK : 1);
     if (d > 0.35) {
-      const h = heading(a, f, goal.at), l = dist(f, h) || 1, move = Math.min(l, SPEED * speed * DT);
+      const h = heading(a, f, goal.at), l = flat(f, h) || 1, move = Math.min(l, SPEED * speed * DT);
       const nx = f.x + ((h.x - f.x) / l) * move, ny = f.y + ((h.y - f.y) / l) * move, here = this.burning(f);
-      const ahead = !here && this.fires.some((s) => Math.hypot(nx - s.x, ny - s.y) < s.r + 0.3);
+      const ahead = !here && this.fires.some((s) => (s.z ?? 0) === f.z && Math.hypot(nx - s.x, ny - s.y) < s.r + 0.3);
       // Nobody walks into fire unless the round depends on it, and anyone caught in it gets out.
       if (ahead && !(this.phase === 'set' && f.team !== this.attackers && this.charge.t - this.t < 14)) { if (turn) f.ang = Math.atan2(h.y - f.y, h.x - f.x); return; }
       if (here && dist(f, goal.at) < here.r + 1.5) return this.escape(f, here);
-      Object.assign(f, slide(a, f, nx, ny)); f.moving = true;
+      this.walk(f, h, nx, ny);
       if (turn) f.ang = Math.atan2(h.y - f.y, h.x - f.x) || f.ang;
     } else if (this.burning(f)) this.escape(f, this.burning(f)!);
     else if (turn) {
@@ -482,19 +517,19 @@ export class Match {
       if (c.t - this.t < DEFUSE.kit && !c.work && dist(f, c) < 15) return { at: snap(a, a.atk), watch: a.atk };
       // A defuse can be heard: go and stop it instead of guarding a corner with no view of the bomb.
       if (c.by && c.work > 0.3 + (100 - this.stat(f, 'strategy')) * 0.012 && dist(f, c) < HEAR.shot / 2) {
-        const by = { x: c.by.x, y: c.by.y }, smoky = this.smokes.some((q) => dist(q, by) < SMOKE_R + 1);
+        const by = { x: c.by.x, y: c.by.y, z: c.by.z }, smoky = this.smokes.some((q) => dist(q, by) < SMOKE_R + 1);
         // Take the shot from here, or from the closest spot that has one. Smoke means going right up to them.
-        if (clear(a, f, by) && !smoky) return { at: { x: f.x, y: f.y }, watch: by };
+        if (clear(a, f, by) && !smoky) return { at: { x: f.x, y: f.y, z: f.z }, watch: by };
         const way = smoky ? null : this.nearest(f, (q) => clear(a, q, by), 24);
         return { at: way?.at(-1) ?? snap(a, by), watch: by };
       }
       if (!f.post) {
         // Guard from a spot with a view of the bomb: the usual ones if they have it, or else a few steps off it.
-        const spin = f.slot * 1.257, near = [4.5, 3.2, 2].map((d) => snap(a, { x: c.x + Math.cos(spin) * d, y: c.y + Math.sin(spin) * d }));
+        const spin = f.slot * 1.257, near = [4.5, 3.2, 2].map((d) => snap(a, { x: c.x + Math.cos(spin) * d, y: c.y + Math.sin(spin) * d, z: c.z }));
         f.post = [...a.holds[site].slice(f.slot, f.slot < 3 ? f.slot + 1 : f.slot), ...near].map((q) => snap(a, q)).find((q) => clear(a, q, c)) ?? snap(a, c);
       }
       // Cover the ways defenders come back, from their start and from the other site, or wherever a teammate last called one.
-      return { at: f.post, watch: this.lastCall(f) ?? (f.slot % 2 ? { x: c.x, y: c.y } : heading(a, f.post, f.slot ? siteCentre(a, site === 'A' ? 'B' : 'A') : a.def, 9)) };
+      return { at: f.post, watch: this.lastCall(f) ?? (f.slot % 2 ? { x: c.x, y: c.y, z: c.z } : heading(a, f.post, f.slot ? siteCentre(a, site === 'A' ? 'B' : 'A') : a.def, 9)) };
     }
     if (c.state === 'down') {
       const near = this.alive(f.team).reduce((m, x) => (dist(x, c) < dist(m, c) ? x : m));
@@ -515,13 +550,13 @@ export class Match {
     if (c.by === f && inSite(a, site, f) && !f.target) {
       c.work += DT;
       if (c.work >= PLANT) {
-        Object.assign(c, { state: 'set', x: f.x, y: f.y, by: null, t: this.t + FUSE, work: 0 });
+        Object.assign(c, { state: 'set', x: f.x, y: f.y, z: f.z, by: null, t: this.t + FUSE, work: 0 });
         this.phase = 'set'; this.pay(f, PAY.plant);
       }
       return null;
     }
     const spread = [[-2.5, -2], [2.5, -1.5], [0, 0], [-1.5, 2.5], [2.5, 2]][f.slot];
-    return { at: snap(a, { x: mid.x + spread[0], y: mid.y + spread[1] }), watch: a.holds[site][f.slot % a.holds[site].length] };
+    return { at: snap(a, { x: mid.x + spread[0], y: mid.y + spread[1], z: mid.z }), watch: a.holds[site][f.slot % a.holds[site].length] };
   }
 
   /** The fire someone is standing in. It does not reach through walls. */
@@ -530,7 +565,7 @@ export class Match {
     const out = Math.atan2(f.y - fire.y, f.x - fire.x);
     for (const turn of [0, 0.6, -0.6, 1.2, -1.2, 2, -2, 3.1]) {
       const x = f.x + Math.cos(out + turn) * SPEED * DT, y = f.y + Math.sin(out + turn) * SPEED * DT;
-      if (isOpen(this.arena, x, y)) { Object.assign(f, slide(this.arena, f, x, y)); f.moving = true; f.ang = out + turn; return; }
+      if (isOpen(this.arena, x, y, f.z) && (!this.arena.block || free(this.arena, f, { x, y, z: f.z }))) { const q = slide(this.arena, f, x, y); if (this.arena.climb && this.leap(f, q)) return; Object.assign(f, q); f.moving = true; f.ang = out + turn; return; }
     }
   }
 
@@ -539,7 +574,7 @@ export class Match {
     const attacking = f.team === this.attackers, tac = this.sides[f.team][attacking ? 'atk' : 'def'], c = this.charge, call = this.lastCall(f), fresh = call && this.t - call.t < 2.5 ? call : undefined;
     const has = (k: Nade) => f.nades.includes(k);
     for (const [i, n] of tac.nades.entries()) {
-      if (n.slot !== f.slot || f.thrown.has(i) || !has(n.kind) || dist(f, n.at) > REACH) continue;
+      if (n.slot !== f.slot || f.thrown.has(i) || !has(n.kind) || dist(f, n.at) > REACH || !this.throwable(f, n.at)) continue;
       if (n.when === 'go' ? !(attacking ? this.go : fresh) : this.t < n.when) continue;
       f.thrown.add(i);
       return this.toss(f, n.kind, n.at);
@@ -547,30 +582,32 @@ export class Match {
     // Keep anything the plan still needs, and leave a gap between improvised throws.
     const spare = (k: Nade) => has(k) && (this.phase === 'set' || !tac.nades.some((n, i) => n.slot === f.slot && n.kind === k && !f.thrown.has(i)));
     if (this.t - this.lastThrow[f.team] < 1.3) return false;
-    if (attacking && c.state === 'set' && c.work > 0.4 && dist(f, c) > 4 && dist(f, c) < REACH) { const k = (['molotov', 'he'] as const).find(spare); if (k) return this.toss(f, k, c); }
+    if (attacking && c.state === 'set' && c.work > 0.4 && dist(f, c) > 4 && dist(f, c) < REACH && this.throwable(f, c)) { const k = (['molotov', 'he'] as const).find(spare); if (k) return this.toss(f, k, c); }
     if (fresh) {
       const d = dist(f, fresh), k = (['flash', 'he', 'molotov'] as const).find(spare);
-      if (k && d > (k === 'flash' ? 4 : 5) && d < 17 && this.alive(f.team).every((x) => k === 'flash' || dist(x, fresh) > 3.6)) return this.toss(f, k, fresh);
+      if (k && d > (k === 'flash' ? 4 : 5) && d < 17 && this.throwable(f, fresh) && this.alive(f.team).every((x) => k === 'flash' || dist(x, fresh) > 3.6)) return this.toss(f, k, fresh);
     }
     if (attacking && this.phase === 'live' && this.go) {
       const mid = siteCentre(this.arena, tac.site), d = dist(f, mid), k = (['smoke', 'flash', 'molotov'] as const).find(spare);
       if (k && d < 15) {
-        const posts = this.arena.holds[tac.site].filter((q) => dist(q, f) > 5 && dist(q, f) < REACH);
-        if (posts.length) return this.toss(f, k, k === 'flash' ? mid : posts[Math.floor(this.rng() * posts.length)]);
+        const posts = this.arena.holds[tac.site].filter((q) => dist(q, f) > 5 && dist(q, f) < REACH && this.throwable(f, q));
+        if (posts.length) return this.toss(f, k, k === 'flash' && this.throwable(f, mid) ? mid : posts[Math.floor(this.rng() * posts.length)]);
       }
     }
     return false;
   }
+  /** Grenades go over walls, but not through a floor. */
+  private throwable(f: Fighter, at: Pt) { return (at.z ?? 0) === f.z || clear(this.arena, f, at); }
   private toss(f: Fighter, kind: Nade, at: Pt): boolean {
     f.nades.splice(f.nades.indexOf(kind), 1);
     const skill = this.stat(f, 'utility'), d = dist(f, at), off = (100 - skill) * 0.0035 * d * this.rng(), turn = this.rng() * 6.28;
-    const to = snap(this.arena, { x: at.x + Math.cos(turn) * off, y: at.y + Math.sin(turn) * off });
-    this.air.push({ kind, from: { x: f.x, y: f.y }, to, t0: this.t, t1: this.t + 0.45 + d * 0.035, by: f, skill });
+    const to = snap(this.arena, { x: at.x + Math.cos(turn) * off, y: at.y + Math.sin(turn) * off, z: at.z });
+    this.air.push({ kind, from: { x: f.x, y: f.y, z: f.z }, to, t0: this.t, t1: this.t + 0.45 + d * 0.035, by: f, skill });
     f.busy = this.t + 0.4; f.ang = Math.atan2(at.y - f.y, at.x - f.x); this.lastThrow[f.team] = this.t;
     return true;
   }
   private land({ kind, to, by, skill }: Flying) {
-    this.blasts.push({ kind, x: to.x, y: to.y, t: this.t });
+    this.blasts.push({ kind, x: to.x, y: to.y, z: to.z ?? 0, t: this.t });
     if (kind === 'smoke') {
       this.smokes.push({ ...to, t: this.t, until: this.t + 7 + skill * 0.08 });
       this.fires = this.fires.filter((s) => dist(s, to) > SMOKE_R + 1); // smoke puts fire out
@@ -619,9 +656,9 @@ export class Match {
       // No waiting when the enemy is already dead, or clearly outnumbered by those who are here.
       const here = mates.filter((x) => dist(x, c) < 17).length, enough = !foes || (here > foes && this.stat(f, 'strategy') > 40);
       const wait = !soon && !enough && dist(f, c) < 15 && mates.length > 1 && mates.some((x) => walkDist(a, x, snap(a, c)) > 19);
-      return { at: wait ? { x: f.x, y: f.y } : lead === f ? snap(a, c) : snap(a, { x: c.x + (f.slot - 2) * 1.5, y: c.y + (f.slot % 2 ? 2 : -2) }), watch: c };
+      return { at: wait ? { x: f.x, y: f.y, z: f.z } : lead === f ? snap(a, c) : snap(a, { x: c.x + (f.slot - 2) * 1.5, y: c.y + (f.slot % 2 ? 2 : -2), z: c.z }), watch: c };
     }
-    const own = me.def.paths[f.slot].at(-1)!, moved = snap(a, { x: own.x + f.shift.x, y: own.y + f.shift.y }), post = !me.def.eco && clear(a, own, moved) ? moved : own, A = siteCentre(a, 'A'), B = siteCentre(a, 'B');
+    const own = me.def.paths[f.slot].at(-1)!, moved = snap(a, { x: own.x + f.shift.x, y: own.y + f.shift.y, z: own.z }), post = !me.def.eco && clear(a, own, moved) ? moved : own, A = siteCentre(a, 'A'), B = siteCentre(a, 'B');
     if (!f.rotateTo) {
       const count = { A: 0, B: 0 };
       for (const [e, s] of this.seen[f.team]) if (this.t - s.t < 4 && e.hp > 0) {
@@ -658,21 +695,21 @@ export class Match {
 
   private rules() {
     const atk = this.attackers, def = (1 - atk) as 0 | 1, c = this.charge;
-    if (c.by && c.state === 'held') { c.x = c.by.x; c.y = c.by.y; }
+    if (c.by && c.state === 'held') { c.x = c.by.x; c.y = c.by.y; c.z = c.by.z; }
     if (this.phase === 'live') {
       this.clock = ROUND - this.t;
-      if (!this.alive(atk).length) return this.end(def, 'Attackers eliminated');
-      if (!this.alive(def).length) return this.end(atk, 'Defenders eliminated');
+      if (!this.alive(atk).length) return this.end(def, 'Terrorists eliminated');
+      if (!this.alive(def).length) return this.end(atk, 'Counter-Terrorists eliminated');
       if (this.clock <= 0) return this.end(def, 'Time ran out');
     } else {
       this.clock = c.t - this.t;
       if (c.by && c.work >= (c.by.kit ? DEFUSE.kit : DEFUSE.bare)) { this.pay(c.by, PAY.defuse); return this.end(def, 'Bomb defused'); }
       if (this.clock <= 0) {
-        this.blasts.push({ kind: 'charge', x: c.x, y: c.y, t: this.t });
+        this.blasts.push({ kind: 'charge', x: c.x, y: c.y, z: c.z, t: this.t });
         for (const f of this.f) if (f.hp > 0) { f.hp = Math.max(0, f.hp - Math.max(0, 260 * (1 - dist(f, c) / 12)) * (f.armor ? 0.6 : 1)); if (f.hp < 0.5) { f.hp = 0; f.d++; } }
         return this.end(atk, 'Bomb exploded');
       }
-      if (!this.alive(def).length) return this.end(atk, 'Defenders eliminated');
+      if (!this.alive(def).length) return this.end(atk, 'Counter-Terrorists eliminated');
     }
   }
 

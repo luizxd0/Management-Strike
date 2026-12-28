@@ -1,25 +1,27 @@
 // Tactics editor: create, duplicate, rename, delete and draw plans, then try them out live.
-import { ARENA, ARENAS, dist, snap, type Pt } from './engine/maps.ts';
+import { ARENA, ARENAS, TRAINING, dist, flat, isOpen, snap, type Lane, type Pt } from './engine/maps.ts';
 import { NADES, type Nade, type Tactic, type Tempo } from './engine/types.ts';
 import { NADE_INFO, REACH } from './engine/match.ts';
 import { AUTO } from './engine/auto.ts';
-import { changed } from './engine/stats.ts';
 import * as C from './engine/career.ts';
 import { statsView } from './planstats.ts';
-import { FONT, NADE_COLOR, PX, VH, VW, gunIcon, mapImage, round } from './art.ts';
+import { FONT, NADE_COLOR, PX, gunIcon, round } from './art.ts';
+import { below, mapImage, pixels } from './mapart.ts';
 import { Scene } from './scene.ts';
-import { History, btn, cellAt, choose, h, head, toast, type Ctx, type Kid } from './ui.ts';
+import { History, btn, cellAt, choose, h, head, shape, toast, type Ctx, type Kid } from './ui.ts';
 
 export const SLOT_COLORS = ['#ff5a3c', '#3f9dff', '#4fd07a', '#c77dff', '#ffb02e'];
 type Pick = { kind: 'point' | 'nade'; i: number } | null;
-let map = 'saltmarket', side: 'atk' | 'def' = 'atk', slot = 0, open = '', tool: 'route' | Nade = 'route', pick: Pick = null, testing = false, eco = false, view: 'edit' | 'stats' = 'edit';
+let map = 'saltmarket', side: 'atk' | 'def' = 'atk', slot = 0, open = '', tool: 'route' | Nade | `hold${Lane}` = 'route', floor = 0, pick: Pick = null, testing = false, eco = false, view: 'edit' | 'stats' = 'edit';
 /** Opens the next visit to this screen on the numbers for one map. */
+const HOLD: Record<Lane, [name: string, color: string]> = { A: ['Hold A', '#ff5a3c'], M: ['Hold middle', '#ffd25a'], B: ['Hold B', '#3f9dff'] };
 export function showStats(id: string) { map = id; view = 'stats'; open = ''; pick = null; }
 const past = new Map<string, History>();
 
-export function drawPlan(g: CanvasRenderingContext2D, t: Tactic, on: number, sel: Pick = null, after?: () => void) {
-  const a = ARENA.get(t.map)!, start = snap(a, t.side === 'atk' ? a.atk : a.def);
-  g.setTransform(g.canvas.width / VW, 0, 0, g.canvas.height / VH, 0, 0); g.globalAlpha = 1; g.drawImage(mapImage(a), 0, 0); g.fillStyle = 'rgba(12,13,22,.3)'; g.fillRect(0, 0, VW, VH);
+export function drawPlan(g: CanvasRenderingContext2D, t: Tactic, on: number, sel: Pick = null, after?: () => void, z = 0) {
+  const a = ARENA.get(t.map)!, { w: VW, h: VH } = pixels(a), start = snap(a, t.side === 'atk' ? a.atk : a.def);
+  g.setTransform(g.canvas.width / VW, 0, 0, g.canvas.height / VH, 0, 0); g.globalAlpha = 1; g.drawImage(mapImage(a, z === 2 ? 2 : 0), 0, 0); g.fillStyle = `rgba(12,13,22,${[0.3, 0.6, 0.12][z]})`; g.fillRect(0, 0, VW, VH);
+  if (z === 1) { const { all } = below(a); g.save(); g.clip(all); g.drawImage(mapImage(a, 1), 0, 0); g.fillStyle = 'rgba(12,13,22,.16)'; g.fillRect(0, 0, VW, VH); g.restore(); g.strokeStyle = 'rgba(255,210,90,.7)'; g.lineWidth = 3; g.stroke(all); }
   g.lineJoin = g.lineCap = 'round'; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const i of [0, 1, 2, 3, 4].sort((x, y) => +(x === on) - +(y === on))) {
     const o = (i - 2) * 4, pts = t.side === 'atk' ? [start, ...t.paths[i]] : t.paths[i], act = i === on || on < 0, at = (q: Pt) => [q.x * PX + o, q.y * PX + o] as const, col = SLOT_COLORS[i];
@@ -27,6 +29,7 @@ export function drawPlan(g: CanvasRenderingContext2D, t: Tactic, on: number, sel
     for (const [w, s] of [[act ? 9 : 6, 'rgba(10,10,20,.75)'], [act ? 5 : 3, col]] as const) { g.lineWidth = w; g.strokeStyle = s; g.beginPath(); for (const q of pts) g.lineTo(...at(q)); g.stroke(); }
     t.paths[i].forEach((q, n) => {
       const [x, y] = at(q), end = n === t.paths[i].length - 1, r = end ? 15 : 8;
+      if (q.z) { g.strokeStyle = q.z === 2 ? '#8fd0ff' : '#ffd25a'; g.lineWidth = 2.5; g.setLineDash([5, 4]); g.beginPath(); g.arc(x, y, r + 5, 0, 7); g.stroke(); g.setLineDash([]); }
       if (i === on && sel?.kind === 'point' && sel.i === n) { g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(x, y, r + 6, 0, 7); g.stroke(); }
       g.fillStyle = col; g.strokeStyle = '#12131c'; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.stroke();
       if (end) { g.fillStyle = '#12131c'; g.font = `800 18px ${FONT}`; g.fillText(String(i + 1), x, y + 1); }
@@ -38,12 +41,12 @@ export function drawPlan(g: CanvasRenderingContext2D, t: Tactic, on: number, sel
     const x = n.at.x * PX, y = n.at.y * PX, act = n.slot === on || on < 0; g.globalAlpha = act ? 1 : 0.45;
     g.fillStyle = NADE_COLOR[n.kind] + '55'; g.beginPath(); g.arc(x, y, (n.kind === 'flash' ? 1.4 : 2.4) * PX, 0, 7); g.fill(); g.strokeStyle = NADE_COLOR[n.kind]; g.lineWidth = 2; g.setLineDash([6, 5]); g.stroke(); g.setLineDash([]);
     g.fillStyle = '#12131cdd'; round(g, x - 15, y - 15, 30, 30, 6); g.fill(); g.strokeStyle = sel?.kind === 'nade' && sel.i === i ? '#fff' : SLOT_COLORS[n.slot]; g.lineWidth = 3; g.stroke();
-    let im = pics.get(n.kind); if (!im) { im = new Image(); im.src = gunIcon(n.kind); pics.set(n.kind, im); im.onload = () => drawPlan(g, t, on, sel, after); } if (im.complete) g.drawImage(im, x - 33, y - 12, 66, 24);
+    let im = pics.get(n.kind); if (!im) { im = new Image(); im.src = gunIcon(n.kind); pics.set(n.kind, im); im.onload = () => drawPlan(g, t, on, sel, after, z); } if (im.complete) g.drawImage(im, x - 33, y - 12, 66, 24);
   });
   g.globalAlpha = 1; after?.();
 }
 const pics = new Map<string, HTMLImageElement>();
-export const planCanvas = (t: Tactic, on = -1) => { const c = h('canvas', { width: VW, height: VH, 'aria-label': `${t.name} on the map` }); drawPlan(c.getContext('2d')!, t, on); return c; };
+export const planCanvas = (t: Tactic, on = -1) => { const { w, h: high } = pixels(ARENA.get(t.map)!), c = h('canvas', { width: w, height: high, 'aria-label': `${t.name} on the map` }); drawPlan(c.getContext('2d')!, t, on); return c; };
 
 export function tacticsPage(x: Ctx): Kid {
   const { c } = x; if (!ARENA.has(map)) map = ARENAS[0].id;
@@ -52,60 +55,71 @@ export function tacticsPage(x: Ctx): Kid {
   const hist = past.get(t.id) ?? new History(); past.set(t.id, hist);
   const redraw = () => x.show(), done = () => { x.save(); x.show(); };
   /** A changed plan starts a new count, keeps its last practice result to compare with, and Auto trusts its old record half as much. */
-  const moved = () => { const s = c.stats[t.id], f = c.form[t.id]; C.retry(c, t.id, t.id); if (s && s.before?.[0] !== s.n) { changed(s); if (f) { f.e /= 2; f.s /= 2; } } };
+  const moved = () => C.restart(c, t.id);
   /** Ready-made plans never change: the first edit makes your own copy and opens it. */
-  const mine = (matters = true): Tactic => { if (t.own) { hist.mark(t); if (matters) moved(); return t; } const n: Tactic = { ...structuredClone(t), id: `own:${c.nextId++}`, name: `${t.name} (mine)`, own: true }; c.tactics.push(n); open = n.id; if (matters) C.retry(c, t.id, n.id); if (!auto && inUse.id === t.id) C.setPlan(c, map, side, n.id, eco); const k = new History(); k.mark(n); past.set(n.id, k); return n; };
+  const mine = (matters = true): Tactic => { if (t.own) { hist.mark(t); if (matters) moved(); return t; } const { hold: _, ...rest } = structuredClone(t), n: Tactic = { ...rest, id: `own:${c.nextId++}`, name: `${t.name} (mine)`, own: true }; c.tactics.push(n); open = n.id; if (matters) C.retry(c, t.id, n.id); if (!auto && inUse.id === t.id) C.setPlan(c, map, side, n.id, eco); const k = new History(); k.mark(n); past.set(n.id, k); return n; };
   const record = (id: string) => { const f = c.form[id]; return f && h('i', {}, `Won ${f.w} of ${f.n} (${Math.round((100 * f.w) / f.n)}%)`); };
   const add = (n: Tactic) => { c.tactics.push(n); open = n.id; pick = null; done(); };
-  const blank = () => add({ id: `own:${c.nextId++}`, name: `New ${eco ? 'eco ' : ''}${side === 'atk' ? 'attack' : 'defence'}`, map, side, site: 'A', tempo: eco ? 'fast' : 'normal', ...(eco && { eco }), nades: [], own: true, paths: side === 'atk' ? [[], [], [], [], []] : structuredClone(list.find((q) => !q.own)!.paths) });
+  const blank = () => add({ id: `own:${c.nextId++}`, name: `New ${eco ? 'eco ' : ''}plan`, map, side, site: 'A', tempo: eco ? 'fast' : 'normal', ...(eco && { eco }), nades: [], own: true, paths: side === 'atk' ? [[], [], [], [], []] : structuredClone(list.find((q) => !q.own)!.paths) });
   const swap = (n: Tactic | null) => { if (!n) return; moved(); c.tactics[c.tactics.findIndex((q) => q.id === t.id)] = n; pick = null; done(); };
   const remove = () => { if (!pick) return; const n = mine(); if (pick.kind === 'nade') n.nades.splice(pick.i, 1); else if (side === 'atk') n.paths[slot].splice(pick.i, 1); pick = null; done(); };
 
-  const canvas = h('canvas', { width: VW, height: VH, tabindex: 0, 'aria-label': `${t.name} on ${a.name}` }) as HTMLCanvasElement, g = canvas.getContext('2d')!;
+  const storeys = [['Upper', 2], ['Ground', 0], ['Under', 1]].filter(([, z]) => !z || (z === 2 ? a.floors > 2 : a.under?.includes('1'))) as [string, number][]; if (!storeys.some(([, z]) => z === floor)) floor = 0; if (tool.startsWith('hold') && side === 'atk') tool = 'route';
+  const lane = tool.startsWith('hold') ? (tool.slice(4) as Lane) : null, { w: VW, h: VH } = pixels(a), canvas = h('canvas', { width: VW, height: VH, tabindex: 0, 'aria-label': `${t.name} on ${a.name}` }) as HTMLCanvasElement, g = canvas.getContext('2d')!;
   let work: Tactic | null = null;
-  const near = (q: Pt, l: { q: Pt; v: any }[]) => l.map((k) => ({ ...k, d: dist(k.q, q) })).filter((k) => k.d < 1).sort((m, n) => m.d - n.d)[0]?.v;
+  /** The place under the pointer. Tunnels that run under solid ground can be used without changing floor. */
+  const spot = (e: PointerEvent): Pt => { const q = cellAt(canvas, e, a); return a.floors < 2 ? q : { ...q, z: floor === 1 || (!isOpen(a, q.x, q.y) && isOpen(a, q.x, q.y, 1)) ? 1 : floor === 2 && isOpen(a, q.x, q.y, 2) ? 2 : 0 }; };
+  /** Your spots for holding each part of the map are filled in, and the ones worked out for you are rings. */
+  const paint = (p: Tactic) => drawPlan(g, p, lane ? 9 : slot, pick, lane ? () => { for (const l of ['A', 'M', 'B'] as const) { const own = c.holds[map]?.[l] ?? [], [, col] = HOLD[l]; g.globalAlpha = l === lane ? 1 : 0.45; for (const q of [...own, ...a.holds[l].filter((k) => own.every((o) => dist(o, k) > 2))]) { const mine = own.includes(q); g.fillStyle = mine ? col : 'rgba(18,19,28,.85)'; g.strokeStyle = mine ? '#12131c' : col; g.lineWidth = 3.5; g.beginPath(); g.arc(q.x * PX, q.y * PX, 14, 0, 7); g.fill(); g.stroke(); g.fillStyle = mine ? '#12131c' : col; g.font = `800 17px ${FONT}`; g.fillText(l, q.x * PX, q.y * PX + 1); } } g.globalAlpha = 1; } : undefined, floor);
+  const near = (q: Pt, l: { q: Pt; v: any }[]) => l.map((k) => ({ ...k, d: flat(k.q, q) })).filter((k) => k.d < 1).sort((m, n) => m.d - n.d)[0]?.v;
   const shift = (i: number) => ((i - 2) * 4) / PX;
   canvas.onpointerdown = (e) => {
-    const q = cellAt(canvas, e), hitN = near(q, t.nades.map((n, i) => ({ q: n.at, v: i })));
+    if (lane) {
+      const p = snap(a, spot(e)), own = c.holds[map]?.[lane] ?? [], kept = own.filter((k) => dist(k, p) > 1.2);
+      if (kept.length === own.length && own.length >= 4) return toast('Four spots is the most for one part of the map. Click one of yours to remove it.');
+      C.setHold(c, map, lane, kept.length < own.length ? kept : [...own, p]); return done();
+    }
+    const q = spot(e), hitN = near(q, t.nades.map((n, i) => ({ q: n.at, v: i })));
     const hitP = near(q, t.paths[slot].map((k, i) => ({ q: { x: k.x + shift(slot), y: k.y + shift(slot) }, v: i }))), hitS = near(q, t.paths.flatMap((l, i) => (l.length ? [{ q: { x: l.at(-1)!.x + shift(i), y: l.at(-1)!.y + shift(i) }, v: i }] : [])));
     if (hitN !== undefined) { pick = { kind: 'nade', i: hitN }; slot = t.nades[hitN].slot; } else if (hitP !== undefined && tool === 'route') pick = { kind: 'point', i: hitP };
     else if (hitS !== undefined && hitS !== slot && tool === 'route') { slot = hitS; pick = null; return redraw(); }
     else {
       const p = snap(a, q);
-      if (tool !== 'route') { const held = t.nades.filter((n) => n.slot === slot), { max, name } = NADE_INFO[tool]; if (held.length >= 4) return toast('Each player can carry four grenades.'); if (held.filter((n) => n.kind === tool).length >= max) return toast(`Each player can carry ${max === 1 ? 'one' : 'two'} of these: ${name.toLowerCase()}.`); const n = mine(); n.nades.push({ slot, kind: tool, at: p, when: 'go' }); pick = { kind: 'nade', i: n.nades.length - 1 }; }
+      if (tool !== 'route' && !tool.startsWith('hold')) { const kind = tool as Nade, held = t.nades.filter((n) => n.slot === slot), { max, name } = NADE_INFO[kind]; if (held.length >= 4) return toast('Each player can carry four grenades.'); if (held.filter((n) => n.kind === kind).length >= max) return toast(`Each player can carry ${max === 1 ? 'one' : 'two'} of these: ${name.toLowerCase()}.`); const n = mine(); n.nades.push({ slot, kind, at: p, when: 'go' }); pick = { kind: 'nade', i: n.nades.length - 1 }; }
       else if (side === 'def') { mine().paths[slot] = [p]; pick = { kind: 'point', i: 0 }; }
       else { if (t.paths[slot].length >= 8) return toast('A route can have eight points.'); const n = mine(); n.paths[slot].push(p); pick = { kind: 'point', i: n.paths[slot].length - 1 }; }
       return done();
     }
-    canvas.setPointerCapture(e.pointerId); drawPlan(g, t, slot, pick);
+    canvas.setPointerCapture(e.pointerId); paint(t);
   };
   canvas.onpointermove = (e) => {
     if (!canvas.hasPointerCapture(e.pointerId) || !pick) return;
-    const q = cellAt(canvas, e); if (!work) { const from = pick.kind === 'nade' ? t.nades[pick.i].at : t.paths[slot][pick.i]; if (dist(q, from) < 0.7) return; work = mine(); }
-    const p = snap(a, pick.kind === 'nade' ? q : { x: q.x - shift(slot), y: q.y - shift(slot) });
+    const q = spot(e); if (!work) { const from = pick.kind === 'nade' ? t.nades[pick.i].at : t.paths[slot][pick.i]; if (flat(q, from) < 0.7) return; work = mine(); }
+    const p = snap(a, pick.kind === 'nade' ? q : { ...q, x: q.x - shift(slot), y: q.y - shift(slot) });
     if (pick.kind === 'nade') work.nades[pick.i].at = p; else { const o = work.paths[slot][pick.i]; work.paths[slot][pick.i] = o.w ? { ...p, w: o.w } : p; }
-    drawPlan(g, work, slot, pick);
+    paint(work);
   };
-  canvas.onpointerup = () => done();
+  canvas.onpointerup = () => { if (!lane) done(); };
   canvas.onkeydown = (e) => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); } };
-  drawPlan(g, t, slot, pick);
+  paint(t);
 
-  const top = head('Tactics', eco ? 'Used by itself whenever your team saves money: an eco or a half buy.' : a.about, h('div', { class: 'seg' }, (['edit', 'stats'] as const).map((v) => btn(v === 'edit' ? 'Edit' : 'Statistics', () => { view = v; testing = false; redraw(); }, { 'aria-pressed': v === view }))), h('span', { class: 'bar' }), choose(ARENAS.map((m) => [m.id, m.name]), map, (v) => { map = v; open = ''; pick = null; testing = false; redraw(); }, 'Map'), ...(['atk', 'def'] as const).map((s) => btn(s === 'atk' ? 'Attack' : 'Defence', () => { side = s; open = ''; pick = null; testing = false; redraw(); }, { 'aria-pressed': s === side })), h('span', { class: 'bar' }), ...[false, true].map((v) => btn(v ? 'Eco rounds' : 'Normal rounds', () => { eco = v; open = ''; pick = null; testing = false; redraw(); }, { 'aria-pressed': v === eco })));
+  const top = head('Tactics', eco ? 'Used by itself whenever your team saves money: an eco or a half buy.' : a.about, h('div', { class: 'seg' }, (['edit', 'stats'] as const).map((v) => btn(v === 'edit' ? 'Edit' : 'Statistics', () => { view = v; testing = false; redraw(); }, { 'aria-pressed': v === view }))), h('span', { class: 'bar' }), choose(ARENAS.map((m) => [m.id, TRAINING.has(m.id) ? `${m.name} (training)` : m.name]), map, (v) => { map = v; open = ''; pick = null; testing = false; redraw(); }, 'Map'), ...(['atk', 'def'] as const).map((s) => btn(s === 'atk' ? 'Terrorist' : 'Counter-Terrorist', () => { side = s; open = ''; pick = null; testing = false; redraw(); }, { 'aria-pressed': s === side })), h('span', { class: 'bar' }), ...[false, true].map((v) => btn(v ? 'Eco rounds' : 'Normal rounds', () => { eco = v; open = ''; pick = null; testing = false; redraw(); }, { 'aria-pressed': v === eco })));
   const plans = h('aside', { class: 'card plans' }, h('div', { class: 'row' }, btn('New', () => { view = 'edit'; blank(); }, { class: 'go' }), btn('Duplicate', () => { view = 'edit'; add({ ...structuredClone(t), id: `own:${c.nextId++}`, name: `${t.name} copy`.slice(0, 30), own: true }); })),
         btn([h('span', {}, 'Auto'), h('small', {}, auto ? 'On: picks a plan every round' : 'Off')], () => { C.setPlan(c, map, side, auto ? t.id : AUTO, eco); done(); }, { class: 'auto', 'aria-pressed': auto }),
         list.map((q) => btn([h('span', {}, q.name), h('small', {}, [!auto && q.id === inUse.id ? 'In use' : q.own ? 'Yours' : 'Ready-made', record(q.id)])], () => { open = q.id; pick = null; testing = false; redraw(); }, { 'aria-pressed': q.id === t.id })));
   if (view === 'stats') { const v = statsView(x, t, list, SLOT_COLORS, (g, after) => drawPlan(g, t, -1, null, after), (id) => { open = id; pick = null; redraw(); }); return h('div', { class: 'tstats' }, top, h('div', { class: 'tactic' }, plans, v.middle, h('aside', { class: 'card planside' }, v.side))); }
 
-  const stage = h('div', { class: 'stage' }, canvas);
+  const stage = h('div', { class: 'stage', style: shape(a) }, canvas);
   if (testing) queueMicrotask(() => trial(stage, x, t));
   const nade = pick?.kind === 'nade' ? t.nades[pick.i] : undefined, point = pick?.kind === 'point' ? t.paths[slot][pick.i] : undefined;
   const carrier = (n: { slot: number; at: Pt }) => side === 'atk' ? [...t.paths[n.slot], snap(a, a.atk)].some((q) => dist(q, n.at) <= REACH) : t.paths[n.slot].some((q) => dist(q, n.at) <= REACH);
   return h('div', { class: 'tstats editing' }, top,
     h('div', { class: 'tactic' }, plans,
       h('div', { class: 'tmid' }, h('div', { class: 'row tools2' },
-        btn(side === 'atk' ? 'Route' : 'Position', () => { tool = 'route'; redraw(); }, { 'aria-pressed': tool === 'route' }), NADES.map((k) => btn([h('img', { src: gunIcon(k), alt: '', class: 'ni' }), NADE_INFO[k].name], () => { tool = k; redraw(); }, { 'aria-pressed': tool === k })),
+        btn(side === 'atk' ? 'Route' : 'Position', () => { tool = 'route'; redraw(); }, { 'aria-pressed': tool === 'route' }), side === 'def' && (['A', 'M', 'B'] as const).map((l) => btn([h('i', { class: 'dot', style: `background:${HOLD[l][1]}` }), HOLD[l][0]], () => { tool = `hold${l}`; pick = null; redraw(); }, { 'aria-pressed': lane === l })), NADES.map((k) => btn([h('img', { src: gunIcon(k), alt: '', class: 'ni' }), NADE_INFO[k].name], () => { tool = k; redraw(); }, { 'aria-pressed': tool === k })),
+        storeys.length > 1 && h('div', { class: 'seg' }, storeys.map(([n, z]) => btn(n, () => { floor = z; redraw(); }, { 'aria-pressed': floor === z }))),
         h('span', { class: 'gap' }), btn('Undo', () => swap(hist.undo(t)), { disabled: !t.own || !hist.canUndo }), btn('Redo', () => swap(hist.redo(t)), { disabled: !t.own || !hist.canRedo }), btn(testing ? 'Stop test' : 'Test run', () => { testing = !testing; redraw(); }, { 'aria-pressed': testing })),
-        h('div', { class: 'fallmap' }, stage), h('p', { class: 'soft hint' }, tool === 'route' ? (side === 'atk' ? 'Click to add points to the selected player\'s route. Drag a point to move it.' : 'Click where the selected player should hold.') : `Click where the selected player should throw a ${NADE_INFO[tool].name.toLowerCase()}.`)),
+        h('div', { class: 'fallmap' }, stage), h('p', { class: 'soft hint' }, lane ? [`Click to add or remove a spot where your team ${lane === 'M' ? 'holds the middle' : `holds ${lane}`}. The ready-made Counter-Terrorist plans use your spots first, then the ringed ones. `, c.holds[map] && h('button', { type: 'button', class: 'link', onclick: () => { for (const l of ['A', 'M', 'B'] as const) C.setHold(c, map, l, []); done(); } }, 'Clear my spots')] : tool === 'route' ? (side === 'atk' ? 'Click to add points to the selected player\'s route. Drag a point to move it.' : 'Click where the selected player should hold.') : `Click where the selected player should throw a ${NADE_INFO[tool as Nade].name.toLowerCase()}.`)),
       h('aside', { class: 'card' },
         h('div', { class: 'row' }, btn(!auto && t.id === inUse.id ? 'In use' : auto ? 'Always use this' : 'Use this plan', () => { C.setPlan(c, map, side, t.id, eco); done(); }, { class: 'go', disabled: !auto && t.id === inUse.id }), t.own && btn('Delete', () => { if (!confirm(`Delete ${t.name}?`)) return; c.tactics = c.tactics.filter((q) => q !== t); C.forget(c, t.id); open = ''; pick = null; done(); })),
         h('label', { class: 'field' }, 'Name', h('input', { value: t.name, maxlength: 30, onchange: (e: any) => { const v = e.target.value.trim(); if (v) { mine(false).name = v; done(); } } })),
@@ -119,7 +133,7 @@ export function tacticsPage(x: Ctx): Kid {
 
 /** Plays the plan on the editor's own canvas against a practice side. */
 function trial(stage: HTMLElement, x: Ctx, t: Tactic) {
-  const c = h('canvas', { width: VW, height: VH, 'aria-label': 'Test run' }) as HTMLCanvasElement, g = c.getContext('2d')!, note = h('div', { class: 'call' }, `Testing ${t.name}`);
+  const { w, h: high } = pixels(ARENA.get(t.map)!), c = h('canvas', { width: w, height: high, 'aria-label': 'Test run' }) as HTMLCanvasElement, g = c.getContext('2d')!, note = h('div', { class: 'call' }, `Testing ${t.name}`);
   stage.replaceChildren(c, note);
   let m = C.practice(x.c, t), s = new Scene(m), last = performance.now(), acc = 0; s.auto = false;
   const loop = (now: number) => {

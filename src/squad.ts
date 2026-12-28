@@ -1,5 +1,5 @@
 // The squad screen: five cards that play, a bench, and everything about one player at the side.
-import { ARENAS } from './engine/maps.ts';
+import { pool } from './engine/maps.ts';
 import * as C from './engine/career.ts';
 import { ROLES, STATS, STAT_INFO, overall, type Player, type Role, type Stat } from './engine/types.ts';
 import { countryName } from './flags.ts';
@@ -43,7 +43,7 @@ export function squadPage(ctx: Ctx): Kid {
       h('div', { class: 'deck' }, team.slice(5).map((x, i) => card(x, i + 5)), empty),
       h('div', { class: 'two', style: 'margin-top:18px' },
         h('section', { class: 'card' }, h('h2', {}, 'Training'), h('p', { class: 'soft' }, 'Hard sessions teach more but leave players tired.'), h('br'), h('div', { class: 'row' }, (['light', 'normal', 'hard'] as const).map((k) => btn(k[0].toUpperCase() + k.slice(1), () => act(() => { c.intensity = k; }), { 'aria-pressed': c.intensity === k })))),
-        h('section', { class: 'card' }, h('h2', {}, 'Map practice'), h('p', { class: 'soft' }, 'Knowing a map helps your team rotate and retake.'), h('br'), h('div', { class: 'row' }, ARENAS.map((a) => btn(`${a.name} ${Math.round(me.maps[a.id])}`, () => act(() => { c.practice = a.id; }), { 'aria-pressed': c.practice === a.id })))))),
+        h('section', { class: 'card' }, h('h2', {}, 'Map practice'), h('p', { class: 'soft' }, 'Knowing a map helps your team rotate and retake.'), h('br'), h('div', { class: 'row' }, pool().map((a) => btn(`${a.name} ${Math.round(me.maps[a.id])}`, () => act(() => { c.practice = a.id; }), { 'aria-pressed': c.practice === a.id })))))),
       h('aside', { class: 'card detail', 'aria-label': `About ${p.nick}` },
         h('div', { class: 'id' }, face(p, me.color, 84), h('div', {}, h('h2', {}, p.nick), h('div', {}, p.name), h('small', { class: 'tm' }, flag(p.country), `${countryName(p.country)}, age ${p.age}`)), h('div', { class: 'big' }, Math.round(overall(p)), h('small', {}, `can reach ${p.potential}`))),
         h('div', { class: 'skills' }, STATS.map((s) => skill(s, p.stats[s]))),

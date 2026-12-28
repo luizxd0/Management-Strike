@@ -27,6 +27,8 @@ export class History {
   redo<X>(now: X): X | null { const s = this.ahead.pop(); if (!s) return null; this.back.push(JSON.stringify(now)); return JSON.parse(s); }
   get canUndo() { return this.back.length > 0; } get canRedo() { return this.ahead.length > 0; }
 }
-/** Pointer position in map cells. */
-export const cellAt = (c: HTMLCanvasElement, e: PointerEvent) => { const r = c.getBoundingClientRect(); return { x: Math.max(0, Math.min(63.99, ((e.clientX - r.left) / r.width) * 64)), y: Math.max(0, Math.min(39.99, ((e.clientY - r.top) / r.height) * 40)) }; };
+/** Pointer position in map cells, on a canvas that shows a whole map. */
+export const cellAt = (c: HTMLCanvasElement, e: { clientX: number; clientY: number }, { w = 64, h = 40 }: { w?: number; h?: number } = {}) => { const r = c.getBoundingClientRect(); return { x: Math.max(0, Math.min(w - 0.01, ((e.clientX - r.left) / r.width) * w)), y: Math.max(0, Math.min(h - 0.01, ((e.clientY - r.top) / r.height) * h)) }; };
+/** Tells the page the shape of a map, so its picture keeps the right proportions. */
+export const shape = ({ w = 64, h = 40 }: { w?: number; h?: number }) => `--ar:${w / h}`;
 export interface Ctx { c: import('./engine/career.ts').Career; save(): void; show(page?: string): void }

@@ -1,154 +1,24 @@
-// All artwork is painted by code: lit maps, soldiers, guns, crests and portraits.
-import { MH, MW, type Arena, type ArenaDef, type Pt, type Theme } from './engine/maps.ts';
+// Artwork painted by code: soldiers, guns, crests and portraits.
+import type { Pt } from './engine/maps.ts';
 import type { GunId } from './engine/match.ts';
 import type { Nade } from './engine/types.ts';
 
 /** Players are coloured by side, never by team: blue for CT, brown for TR. */
 export const SIDE_COLOR = { def: '#2f7fe0', atk: '#a5682f' };
-export const PX = 24, VW = MW * PX, VH = MH * PX;
+/** Pixels per map cell. */
+export const PX = 24;
 export const FONT = 'Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", sans-serif';
 type G = CanvasRenderingContext2D;
 export const canvas = (w: number, h: number): [HTMLCanvasElement, G] => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')!]; };
-const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+export const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 export const tint = (hex: string, k: number) => { const to = k > 0 ? 255 : 0, a = Math.abs(k); return '#' + rgb(hex).map((v) => Math.round(v + (to - v) * a).toString(16).padStart(2, '0')).join(''); };
 export const fade = (hex: string, a: number) => `rgba(${rgb(hex).join(',')},${a})`;
-const hash = (x: number, y: number, s = 0) => { let n = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s + 7, 1274126177); n = Math.imul(n ^ (n >>> 13), 1103515245); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
-function noise(x: number, y: number, s: number) {
+export const hash = (x: number, y: number, s = 0) => { let n = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s + 7, 1274126177); n = Math.imul(n ^ (n >>> 13), 1103515245); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+export function noise(x: number, y: number, s: number) {
   const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v);
   return (hash(i, j, s) * (1 - a) + hash(i + 1, j, s) * a) * (1 - b) + (hash(i, j + 1, s) * (1 - a) + hash(i + 1, j + 1, s) * a) * b;
 }
 export const round = (g: G, x: number, y: number, w: number, h: number, r: number) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
-
-interface Look { floor: string; pave: string; roof: string; face: string; crate: string; shade: string; light: string; paving: 'slab' | 'plate' | 'cobble' | 'asphalt' }
-export const LOOKS: Record<Theme, Look> = {
-  desert: { floor: '#d9bd8b', pave: '#cfae78', roof: '#b98a5b', face: '#8a5a38', crate: '#a8743f', shade: '#3a2338', light: '#ffe2a6', paving: 'slab' },
-  plant: { floor: '#9aa9b0', pave: '#8b9ba3', roof: '#4d6673', face: '#2f434e', crate: '#d08a34', shade: '#101c2c', light: '#dff2ff', paving: 'plate' },
-  village: { floor: '#b8ab95', pave: '#a5977f', roof: '#a8533a', face: '#e0d2b8', crate: '#7d5a38', shade: '#26203a', light: '#fff0cc', paving: 'cobble' },
-  yard: { floor: '#83858c', pave: '#777981', roof: '#5b5f70', face: '#3b3e4d', crate: '#b4472f', shade: '#141526', light: '#ffe9d0', paving: 'asphalt' },
-  snow: { floor: '#dfe8ee', pave: '#cfdbe4', roof: '#f4f8fa', face: '#6d5647', crate: '#7a5a3e', shade: '#2a3d5c', light: '#ffffff', paving: 'slab' },
-  night: { floor: '#4a5068', pave: '#42475e', roof: '#2b2f45', face: '#1a1d2e', crate: '#57708a', shade: '#05060f', light: '#8fb4ff', paving: 'asphalt' },
-};
-export const THEME_NAME: Record<Theme, string> = { desert: 'Desert town', plant: 'Cold plant', village: 'Tiled village', yard: 'Container yard', snow: 'Snow', night: 'Night' };
-
-function texture(base: string, seed: number, strength: number, grain: number): HTMLCanvasElement {
-  const w = VW / 2, h = VH / 2, [c, g] = canvas(w, h), img = g.createImageData(w, h), [r, gr, b] = rgb(base);
-  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
-    const v = ((noise(x / 70, y / 70, seed) - 0.5) * 1.1 + (noise(x / 19, y / 19, seed + 1) - 0.5) * 0.7 + (noise(x / 5, y / 5, seed + 2) - 0.5) * 0.35) * strength + (hash(x, y, seed + 3) - 0.5) * grain;
-    img.data[i] = r + v; img.data[i + 1] = gr + v * 0.97; img.data[i + 2] = b + v * 0.9; img.data[i + 3] = 255;
-  }
-  g.putImageData(img, 0, 0);
-  return c;
-}
-
-/** Greedy rectangles over one cell value, so cover drawn cell by cell still becomes whole crates. */
-export function blocks(cells: string, v: string): [number, number, number, number][] {
-  const done = new Uint8Array(MW * MH), out: [number, number, number, number][] = [], is = (x: number, y: number) => x < MW && y < MH && cells[y * MW + x] === v && !done[y * MW + x];
-  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (is(x, y)) {
-    let w = 1, h = 1;
-    while (w < 6 && is(x + w, y)) w++;
-    while (h < 6 && Array.from({ length: w }, (_, i) => is(x + i, y + h)).every(Boolean)) h++;
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) done[(y + j) * MW + x + i] = 1;
-    out.push([x, y, w, h]);
-  }
-  return out;
-}
-
-function paving(g: G, a: ArenaDef, L: Look) {
-  const seed = a.id.length;
-  if (L.paving === 'cobble') {
-    for (let y = 0; y < VH; y += 8) for (let x = (y / 8) % 2 ? -5 : 0; x < VW; x += 11) { const n = hash(x, y, seed); g.fillStyle = n > 0.5 ? `rgba(255,250,235,${(n - 0.5) * 0.28})` : `rgba(40,30,40,${(0.5 - n) * 0.24})`; round(g, x + 0.7, y + 0.7, 9.4, 6.6, 2.5); g.fill(); }
-    g.strokeStyle = 'rgba(40,30,40,.12)';
-  } else if (L.paving === 'asphalt') {
-    for (let i = 0; i < 46; i++) { let x = hash(i, 1, seed) * VW, y = hash(i, 2, seed) * VH, d = hash(i, 3, seed) * 6; g.strokeStyle = 'rgba(15,15,25,.28)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 9; k++) { d += (hash(i, k + 5, seed) - 0.5) * 1.5; g.lineTo((x += Math.cos(d) * 11), (y += Math.sin(d) * 11)); } g.stroke(); }
-    g.strokeStyle = 'rgba(245,214,96,.42)'; g.lineWidth = 3; g.setLineDash([26, 22]);
-    for (const y of [5.2, 34.8]) { g.beginPath(); g.moveTo(0, y * PX); g.lineTo(VW, y * PX); g.stroke(); } g.setLineDash([]);
-  } else {
-    const s = L.paving === 'plate' ? 4 * PX : 2.5 * PX;
-    for (let y = 0; y < VH; y += s) for (let x = (Math.round(y / s) % 2 && L.paving === 'slab') ? -s / 2 : 0; x < VW; x += s) {
-      const n = hash(x, y, seed);
-      if (L.paving === 'slab' && noise(x / 260, y / 260, 4) < 0.42) continue; // drifts of sand or snow hide some slabs
-      g.fillStyle = fade(n > 0.5 ? '#ffffff' : L.shade, Math.abs(n - 0.5) * 0.16); round(g, x + 1.5, y + 1.5, s - 3, s - 3, 3); g.fill();
-      g.strokeStyle = fade(L.shade, 0.17); g.lineWidth = 1.4; g.stroke();
-      if (L.paving === 'plate') { g.fillStyle = fade(L.shade, 0.25); for (const [i, j] of [[8, 8], [s - 8, 8], [8, s - 8], [s - 8, s - 8]]) { g.beginPath(); g.arc(x + i, y + j, 1.8, 0, 7); g.fill(); } }
-    }
-  }
-  for (let i = 0; i < 90; i++) { // stains and scuffs
-    const x = hash(i, 11, seed) * VW, y = hash(i, 12, seed) * VH, r = 8 + hash(i, 13, seed) * 34, k = g.createRadialGradient(x, y, 0, x, y, r);
-    k.addColorStop(0, fade(L.shade, 0.13)); k.addColorStop(1, fade(L.shade, 0)); g.fillStyle = k; g.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-}
-
-function crate(g: G, L: Look, theme: Theme, x: number, y: number, w: number, h: number) {
-  const X = x * PX, Y = y * PX, W = w * PX, H = h * PX, lift = 9, n = hash(x, y, 3), metal = theme === 'yard' || theme === 'night' || theme === 'plant';
-  const base = metal ? [L.crate, '#2f6d8c', '#4d7a55', '#c79a2e'][Math.floor(n * 4)] : tint(L.crate, (n - 0.5) * 0.24);
-  g.fillStyle = tint(base, -0.55); round(g, X + 1, Y + 2 - lift + 6, W - 2, H + lift - 8, 3); g.fill();
-  g.fillStyle = tint(base, -0.38); g.fillRect(X + 2, Y + H - lift - 2, W - 4, lift + 1);
-  const top = g.createLinearGradient(X, Y - lift, X + W, Y + H - lift); top.addColorStop(0, tint(base, 0.24)); top.addColorStop(1, tint(base, -0.08));
-  g.fillStyle = top; round(g, X + 1, Y - lift + 1, W - 2, H - 2, 3); g.fill();
-  g.save(); g.clip();
-  if (metal) { const v = h > w; for (let i = 6; i < (v ? H : W); i += 7) { g.fillStyle = i % 2 ? 'rgba(0,0,0,.16)' : 'rgba(255,255,255,.13)'; if (v) g.fillRect(X, Y - lift + i, W, 3); else g.fillRect(X + i, Y - lift, 3, H); } g.fillStyle = 'rgba(110,60,30,.2)'; g.beginPath(); g.arc(X + W * n, Y + H * 0.8 - lift, 13, 0, 7); g.fill(); }
-  else { for (let i = 0; i < W; i += 9) { g.fillStyle = `rgba(30,15,10,${0.1 + hash(i, x, y) * 0.12})`; g.fillRect(X + i, Y - lift, 1.5, H); } g.strokeStyle = tint(base, -0.3); g.lineWidth = 5; g.strokeRect(X + 3.5, Y - lift + 3.5, W - 7, H - 7); g.beginPath(); g.moveTo(X + 5, Y - lift + 5); g.lineTo(X + W - 5, Y + H - lift - 5); g.stroke(); g.fillStyle = '#e9d9b0'; for (const [i, j] of [[5, 5], [W - 6, 5], [5, H - 6], [W - 6, H - 6]]) g.fillRect(X + i, Y - lift + j, 1.6, 1.6); }
-  g.restore();
-  g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(X + 3, Y - lift + 1.5); g.lineTo(X + W - 3, Y - lift + 1.5); g.stroke();
-}
-
-function roofs(g: G, a: ArenaDef, L: Look) {
-  const wall = (x: number, y: number) => x < 0 || y < 0 || x >= MW || y >= MH || a.cells[y * MW + x] === '0', face = 15;
-  const [m, mg] = canvas(VW, VH);
-  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (wall(x, y)) { mg.fillStyle = '#000'; mg.fillRect(x * PX, y * PX, PX, PX); }
-  mg.globalCompositeOperation = 'source-in'; mg.drawImage(texture(L.roof, 40 + a.id.length, 34, 11), 0, 0, VW, VH); mg.globalCompositeOperation = 'source-atop';
-  if (a.theme === 'village') for (let y = 0; y < VH; y += 9) for (let x = (y / 9) % 2 ? -6 : 0; x < VW; x += 12) { const n = hash(x, y, 8); mg.fillStyle = n > 0.5 ? `rgba(255,190,140,${(n - 0.5) * 0.4})` : `rgba(50,10,20,${(0.5 - n) * 0.4})`; round(mg, x, y, 11, 10, [0, 0, 5, 5] as any); mg.fill(); mg.fillStyle = 'rgba(40,10,20,.25)'; mg.fillRect(x, y + 8, 11, 1.5); }
-  else if (a.theme !== 'snow') { mg.strokeStyle = fade(L.shade, 0.2); mg.lineWidth = 1.5; for (let x = 0; x < VW; x += PX * 3) { mg.beginPath(); mg.moveTo(x, 0); mg.lineTo(x, VH); mg.stroke(); } for (let y = 0; y < VH; y += PX * 4) { mg.beginPath(); mg.moveTo(0, y); mg.lineTo(VW, y); mg.stroke(); } }
-  g.drawImage(m, 0, 0);
-  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (wall(x, y)) {
-    const X = x * PX, Y = y * PX;
-    if (!wall(x, y + 1)) { // the lit front of a building
-      const k = g.createLinearGradient(0, Y + PX - face, 0, Y + PX); k.addColorStop(0, tint(L.face, 0.16)); k.addColorStop(1, tint(L.face, -0.3)); g.fillStyle = k; g.fillRect(X, Y + PX - face, PX, face);
-      if (hash(x, y, 21) > 0.62 && wall(x - 1, y) && wall(x + 1, y)) { g.fillStyle = a.theme === 'night' ? '#ffd27a' : tint(L.shade, 0.12); g.fillRect(X + 7, Y + PX - face + 4, 10, 7); g.fillStyle = 'rgba(255,255,255,.3)'; g.fillRect(X + 7, Y + PX - face + 4, 10, 1.4); }
-      g.fillStyle = 'rgba(255,255,255,.34)'; g.fillRect(X, Y + PX - face - 2, PX, 2);
-    }
-    g.fillStyle = 'rgba(255,255,255,.26)'; if (!wall(x, y - 1)) g.fillRect(X, Y, PX, 2.5); if (!wall(x - 1, y)) g.fillRect(X, Y, 2.5, PX);
-    g.fillStyle = fade(L.shade, 0.4); if (!wall(x + 1, y)) g.fillRect(X + PX - 2.5, Y, 2.5, PX);
-  }
-  // Rooftop clutter, only where there is plenty of roof around it.
-  for (let y = 2; y < MH - 2; y += 2) for (let x = 2; x < MW - 2; x += 2) {
-    const n = hash(x, y, 31);
-    if (n < 0.8) continue;
-    let deep = true; for (let j = -1; j <= 2; j++) for (let i = -1; i <= 2; i++) if (!wall(x + i, y + j)) deep = false;
-    if (!deep) continue;
-    const X = x * PX, Y = y * PX, k = Math.floor((n - 0.8) * 20);
-    g.save(); g.shadowColor = fade(L.shade, 0.6); g.shadowBlur = 7; g.shadowOffsetX = 5; g.shadowOffsetY = 7;
-    if (k === 0) { g.fillStyle = '#c9ced2'; round(g, X, Y, 32, 24, 3); g.fill(); g.shadowColor = 'transparent'; g.fillStyle = '#5a636b'; g.beginPath(); g.arc(X + 12, Y + 12, 8, 0, 7); g.fill(); g.strokeStyle = '#aab2b8'; g.lineWidth = 2; for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(X + 12, Y + 12); g.lineTo(X + 12 + Math.cos(i * 2.1) * 7, Y + 12 + Math.sin(i * 2.1) * 7); g.stroke(); } }
-    else if (k === 1) { g.fillStyle = tint(L.face, 0.1); round(g, X, Y, 40, 26, 2); g.fill(); g.shadowColor = 'transparent'; g.fillStyle = a.theme === 'night' ? '#ffd98c' : '#9fc8d8'; for (const i of [3, 22]) g.fillRect(X + i, Y + 3, 15, 20); g.fillStyle = 'rgba(255,255,255,.45)'; g.fillRect(X + 5, Y + 4, 4, 18); }
-    else if (k === 2 && a.theme !== 'plant') { const leaf = a.theme === 'snow' ? '#5f7f78' : '#4f7d43'; for (let i = 0; i < 9; i++) { const t = i * 0.7 + n * 9; g.strokeStyle = tint(leaf, (i % 3) * 0.12 - 0.1); g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.moveTo(X + 20, Y + 18); g.quadraticCurveTo(X + 20 + Math.cos(t) * 13, Y + 14 + Math.sin(t) * 11, X + 20 + Math.cos(t) * 24, Y + 20 + Math.sin(t) * 20); g.stroke(); g.shadowColor = 'transparent'; } }
-    else { g.fillStyle = tint(L.crate, 0.05); g.beginPath(); g.arc(X + 16, Y + 16, 14, 0, 7); g.fill(); g.shadowColor = 'transparent'; g.strokeStyle = tint(L.crate, -0.35); g.lineWidth = 2; g.stroke(); g.fillStyle = 'rgba(255,255,255,.25)'; g.beginPath(); g.arc(X + 12, Y + 12, 6, 0, 7); g.fill(); }
-    g.restore();
-  }
-}
-
-export function paintMap(a: ArenaDef): HTMLCanvasElement {
-  const L = LOOKS[a.theme], [c, g] = canvas(VW, VH), [solid, sg] = canvas(VW, VH);
-  g.drawImage(texture(L.floor, a.id.length, 30, 13), 0, 0, VW, VH);
-  paving(g, a, L);
-  for (const s of ['A', 'B'] as const) {
-    const [x, y, w, h] = a.sites[s].map((v) => v * PX);
-    g.save(); round(g, x, y, w, h, 6); g.fillStyle = 'rgba(214,66,40,.13)'; g.fill(); g.clip(); g.strokeStyle = 'rgba(236,190,60,.75)'; g.lineWidth = 12; g.setLineDash([15, 13]); g.strokeRect(x, y, w, h); g.setLineDash([]); g.restore();
-    g.save(); g.globalAlpha = 0.5; g.fillStyle = '#c93a22'; g.font = `800 ${PX * 3.6}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, x + w - PX * 1.6, y + PX * 2);
-    g.globalCompositeOperation = 'destination-over'; g.restore();
-  }
-  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = `700 19px ${FONT}`; g.fillStyle = fade(L.shade, 0.42);
-  for (const [t, x, y] of a.labels) g.fillText(t.toUpperCase(), x * PX, y * PX);
-  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if (a.cells[y * MW + x] !== '1') sg.fillRect(x * PX, y * PX, PX, PX);
-  // Contact shadow around everything solid, then a long one for the sun.
-  g.save(); g.shadowColor = fade(L.shade, 0.75); g.shadowBlur = 15; g.drawImage(solid, 0, 0); g.shadowColor = fade(L.shade, 0.5); g.shadowBlur = 5; for (const d of [5, 10, 15]) { g.shadowOffsetX = d; g.shadowOffsetY = d * 1.15; g.globalAlpha = 0.6; g.drawImage(solid, 0, 0); } g.restore();
-  for (const [x, y, w, h] of blocks(a.cells, '2')) crate(g, L, a.theme, x, y, w, h);
-  roofs(g, a, L);
-  const sun = g.createRadialGradient(VW * 0.28, VH * 0.1, 60, VW * 0.45, VH * 0.45, VW * 0.72); sun.addColorStop(0, fade(L.light, 0.3)); sun.addColorStop(0.5, fade(L.light, 0)); sun.addColorStop(1, fade(L.shade, 0.42)); g.fillStyle = sun; g.fillRect(0, 0, VW, VH);
-  return c;
-}
-const maps = new Map<string, HTMLCanvasElement>();
-export const mapImage = (a: Arena) => { let c = maps.get(a.id); if (!c) maps.set(a.id, (c = paintMap(a))); return c; };
-export const forgetMap = (id: string) => maps.delete(id);
 
 // --- Guns, side on, in a 100 x 34 box ----------------------------------------------------
 type Part = [color: 'k' | 'g' | 'w' | 't' | 'l', ...pts: number[]];

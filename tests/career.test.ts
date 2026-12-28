@@ -1,17 +1,37 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COUNTRIES, NATIONAL, TIERS, SQUAD_MIN, acceptOffer, asking, bestFive, blocked, nation, ready, swap, buildMatch, draftMap, finishDay, mine, myGame, newCareer, parseSave, release, sign, squad, table, today, type Career } from '../src/engine/career.ts';
-import { overall } from '../src/engine/types.ts';
+import { COUNTRIES, NATIONAL, TIERS, SQUAD_MIN, acceptOffer, asking, bestFive, blocked, nation, ready, swap, buildMatch, draftMap, finishDay, mine, myGame, newCareer, parseSave, release, setHold, sign, squad, strength, table, tacticsFor, today, type Career } from '../src/engine/career.ts';
+import { PRESETS, overall } from '../src/engine/types.ts';
 
 function healthy(c: Career) {
   const all = [...c.teams.flatMap((t) => t.ids), ...c.free];
   assert.equal(new Set(all).size, all.length, 'nobody is in two places');
   assert.equal(all.length, Object.keys(c.players).length, 'nobody is lost');
   for (const t of c.teams) assert.ok(t.id === c.me ? t.ids.length >= SQUAD_MIN : t.ids.length === 5);
-  for (const i of [0, 1, 2, 3, 4]) assert.equal(c.teams.filter((t) => t.div === i).length, 8);
+  for (const i of TIERS.keys()) assert.equal(c.teams.filter((t) => t.div === i).length, 8);
   for (const p of Object.values(c.players)) assert.ok(Number.isFinite(overall(p)) && overall(p) > 10 && overall(p) < 98);
 }
-test('a new manager starts at the bottom tier', () => { const c = newCareer('Test Five', 'TST', '#1f5fa8', 1); assert.equal(TIERS[mine(c).div], 'Tier 4'); });
+test('a new manager starts in the Neighborhood, below Tier 4', () => {
+  assert.deepEqual(TIERS.slice(-2), ['Tier 4', 'Neighborhood']);
+  for (const seed of [1, 2, 3]) { const c = newCareer('Test Five', 'TST', '#1f5fa8', seed), mean = (d: number) => c.teams.filter((t) => t.div === d).reduce((n, t) => n + strength(c, t), 0) / 8; assert.equal(TIERS[mine(c).div], 'Neighborhood'); assert.ok(mean(5) < mean(4) - 4, 'the opponents there are weaker'); assert.ok(c.free.filter((i) => !blocked(c, i)).length >= 5, 'there is someone to sign'); }
+});
+test('careers from before the Neighborhood keep their tier and get eight new teams below', () => {
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 11); while (c.day < 9) { const g = myGame(c); if (g) { const m = buildMatch(c, 'coldstack'); m.skip(true); finishDay(c, m); } else finishDay(c, null); }
+  // Taken back to the older shape: 40 teams, yours in Tier 4, and a cup without beginners.
+  const old = JSON.parse(JSON.stringify(c)) as Career, gone = old.teams.splice(40), me = old.teams[39]; for (const t of gone) for (const i of t.ids) delete old.players[i]; old.me = 39; me.name = 'Old Club';
+  for (const d of old.days) d.games = d.kind === 'league' ? d.games.filter((g) => g.a < 40) : d.games.filter((g) => g.a < 40 && g.b < 40);
+  const kept = { won: me.won, lost: me.lost, money: me.money, ids: [...me.ids] }, now = parseSave(JSON.stringify(old)), mineNow = mine(now);
+  assert.equal(now.teams.length, 48); assert.equal(TIERS[mineNow.div], 'Tier 4'); assert.deepEqual({ won: mineNow.won, lost: mineNow.lost, money: mineNow.money, ids: mineNow.ids }, kept); healthy(now);
+  const done = now.days.filter((d) => d.kind === 'league' && d.done).length; assert.ok(done > 4); for (const t of table(now, 5)) assert.equal(t.won + t.lost, done);
+  for (const d of now.days.filter((x) => x.kind === 'league')) assert.equal(new Set(d.games.flatMap((g) => [g.a, g.b])).size, 48);
+  assert.equal(parseSave(JSON.stringify(now)).teams.length, 48, 'only once');
+});
+test('your spots for holding A, the middle and B change your ready-made plans, and only yours', () => {
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 3), at = { x: 40.5, y: 14.5 }, id = 'coldstack:Two, one, two', of = () => tacticsFor(c, 'coldstack', 'def').find((t) => t.id === id)!, usual = structuredClone(of().paths);
+  setHold(c, 'coldstack', 'A', [at]); assert.deepEqual(of().paths[0][0], at); assert.deepEqual(of().paths[2], usual[0], 'the next player takes the first spot worked out for the map'); assert.deepEqual(PRESETS.find((t) => t.id === id)!.paths, usual, 'opponents keep the usual ones');
+  const again = parseSave(JSON.stringify(c)); assert.deepEqual(again.holds, { coldstack: { A: [at] } }); const m = buildMatch(again, 'coldstack'); m.skip(true); assert.ok(m.over);
+  setHold(c, 'coldstack', 'A', []); assert.deepEqual(of().paths, usual); assert.deepEqual(c.holds, {});
+});
 test('three full seasons run cleanly', () => {
   let c = newCareer('Test Five', 'TST', '#1f5fa8', 42);
   healthy(c);
@@ -28,13 +48,13 @@ test('three full seasons run cleanly', () => {
 test('every league team plays fourteen matches', () => {
   const c = newCareer('Test Five', 'TST', '#1f5fa8', 7), n = new Map<number, number>();
   for (const d of c.days.filter((x) => x.kind === 'league')) for (const g of d.games) for (const t of [g.a, g.b]) n.set(t, (n.get(t) ?? 0) + 1);
-  assert.ok(n.size === 40 && [...n.values()].every((v) => v === 14));
-  assert.equal(table(c, 4).length, 8); assert.equal(today(c)!.kind, 'league');
+  assert.ok(n.size === 48 && [...n.values()].every((v) => v === 14));
+  assert.equal(table(c, 5).length, 8); assert.equal(today(c)!.kind, 'league');
 });
 test('transfers move the player and the money', () => {
   const c = newCareer('Test Five', 'TST', '#1f5fa8', 9), me = mine(c);
   me.money = 1e6;
-  const target = c.teams[32].ids.find((i) => !blocked(c, i))!, fee = asking(c, target);
+  const target = c.teams[40].ids.find((i) => !blocked(c, i))!, fee = asking(c, target);
   assert.ok(sign(c, target)); assert.equal(me.money, 1e6 - fee); healthy(c);
   const star = c.teams[0].ids[0];
   assert.match(blocked(c, star)!, /tier/); assert.equal(sign(c, star), false);

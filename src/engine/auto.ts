@@ -76,7 +76,7 @@ export function autoPick(r: Rng, all: Tactic[], form: Record<string, Form>, m: M
     return { plan, edge, score: edge + long.mid + now.mid + here.mid - repeat + bell(r) * Math.hypot(long.sd, now.sd * 0.5), now: now.mid + here.mid, mine };
   }).sort((a, b) => b.score - a.score);
   const { plan, now, mine, edge } = scored[0], fair = scored.reduce((n, x) => n + x.edge, 0) / scored.length, f = form[plan.id], won = mine.filter((q) => q.winner === 0).length, from = last && site.get(last.plan[0]);
-  const why = edge - fair > 0.012 ? (plan.side === 'def' ? `they favour ${them.attackA > 0.5 ? 'A' : 'B'}` : `their defence leans ${them.lean > 0 ? 'A' : 'B'}`)
+  const why = edge - fair > 0.012 ? (plan.side === 'def' ? `they favour ${them.attackA > 0.5 ? 'A' : 'B'}` : `they guard ${them.lean > 0 ? 'A' : 'B'} more`)
     : (f?.n ?? 0) + mine.length < 4 ? 'trying it out'
     : mine.length > 1 && won * 2 > mine.length && now > 0 ? `won ${won} of ${mine.length} this match`
     : f && f.n >= 10 && rating(f) > 0.015 ? `wins ${Math.round((100 * f.w) / f.n)}% of its rounds`

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARENA, ARENAS, autoLayout, isArenaDef, isOpen, problems, type ArenaDef } from '../src/engine/maps.ts';
+import { ARENA, ARENAS, autoLayout, isArenaDef, isOpen, pool, problems, type ArenaDef } from '../src/engine/maps.ts';
 import { PRESETS, rngFrom, type Tactic } from '../src/engine/types.ts';
 import { GUNS, Match } from '../src/engine/match.ts';
 import * as C from '../src/engine/career.ts';
@@ -31,17 +31,16 @@ test('waiting at a route point delays that player', () => {
 test('a custom map can be added, played, edited, saved and deleted', () => {
   let c = start(); const d = autoLayout({ ...copyOf('oldquarter'), lanes: {} as any, holds: {} as any });
   assert.deepEqual(problems(d), []); assert.ok(isArenaDef(d));
-  C.saveMap(c, d, true); assert.ok(ARENA.has('map:1'));
+  C.saveMap(c, d); assert.ok(ARENA.has('map:1')); assert.ok(!pool().some((a) => a.id === 'map:1'), 'your own map is for training'); for (let i = 0; i < 30; i++) assert.notEqual(C.draftMap(c, ARENAS[i % 3].id).map, 'map:1');
   c.tactics.push({ ...own(c, {}), map: 'map:1' });
   const m = C.buildMatch(c, 'map:1'); m.skip(true); assert.ok(m.over);
   c = C.parseSave(JSON.stringify(c)); assert.ok(ARENA.has('map:1'), 'survives a reload');
-  C.saveMap(c, { ...d, cells: '0'.repeat(d.cells.length) }, true); assert.ok(!ARENA.has('map:1'), 'a broken map stays out of matches');
-  C.saveMap(c, d, false); assert.ok(!ARENA.has('map:1'), 'switched off');
+  C.saveMap(c, { ...d, cells: '0'.repeat(d.cells.length) }); assert.ok(!ARENA.has('map:1'), 'a broken map cannot be used at all'); C.saveMap(c, d);
   C.deleteMap(c, 'map:1'); assert.equal(c.tactics.length, 0); assert.equal(ARENAS.length, 3);
 });
 test('map problems are explained', () => {
   const d = copyOf('saltmarket');
-  assert.match(problems({ ...d, atk: { x: 0.5, y: 0.5 } })[0], /attack start/);
+  assert.match(problems({ ...d, atk: { x: 0.5, y: 0.5 } })[0], /T spawn/);
   assert.match(problems({ ...d, sites: { A: d.sites.A, B: d.sites.A } }).join(), /overlap/);
   assert.equal(isArenaDef({ ...d, cells: 'x' }), false);
 });

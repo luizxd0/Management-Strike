@@ -2,9 +2,11 @@
 import * as C from './engine/career.ts';
 import { FALLS, type PlanStats } from './engine/stats.ts';
 import type { Tactic } from './engine/types.ts';
-import { PX, VH, VW } from './art.ts';
+import { ARENA } from './engine/maps.ts';
+import { PX } from './art.ts';
+import { pixels } from './mapart.ts';
 import { gap } from './parts.ts';
-import { btn, h, toast, type Ctx, type Kid } from './ui.ts';
+import { btn, h, shape, toast, type Ctx, type Kid } from './ui.ts';
 
 export const ROUNDS = 200;
 const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : 0);
@@ -31,14 +33,14 @@ export function statsView(x: Ctx, t: Tactic, list: Tactic[], colors: string[], d
   };
   const canRun = t.paths.some((l) => l.length);
 
-  const canvas = h('canvas', { width: VW, height: VH, 'aria-label': `Where your players fell using ${t.name}` }) as HTMLCanvasElement, g = canvas.getContext('2d')!;
+  const a = ARENA.get(t.map)!, canvas = h('canvas', { width: pixels(a).w, height: pixels(a).h, 'aria-label': `Where your players fell using ${t.name}` }) as HTMLCanvasElement, g = canvas.getContext('2d')!;
   draw(g, () => { g.lineCap = 'round'; for (const [i, fx, fy] of s?.falls ?? []) for (const [w, col] of [[7, '#0b0c13'], [3.4, colors[i]]] as const) { const px = fx * PX, py = fy * PX; g.lineWidth = w; g.strokeStyle = col; g.beginPath(); g.moveTo(px - 6, py - 6); g.lineTo(px + 6, py + 6); g.moveTo(px + 6, py - 6); g.lineTo(px - 6, py + 6); g.stroke(); } });
 
   const rows = list.map((q) => [q, from[q.id] as PlanStats | undefined] as const).sort(([, a], [, b]) => (b?.n ? edge(b) : -999) - (a?.n ? edge(a) : -999));
   const cell = (v: Kid) => h('td', { class: 'n' }, v), middle = h('div', { class: 'tmid' },
     h('div', { class: 'row tools2' }, h('div', { class: 'seg' }, (['match', 'practice'] as const).map((k) => btn(k === 'match' ? 'Your matches' : 'Practice', () => { source = k; x.show(); }, { 'aria-pressed': source === k }))), h('span', { class: 'gap' }),
       running ? [h('span', { class: 'progress soft', role: 'status' }, note), btn('Stop', () => { running = ''; x.show(); })] : [btn(`Practise ${ROUNDS} rounds`, () => { if (!canRun) return toast('Draw the plan first.'); run([t]); }, { class: 'go', title: 'Plays this plan against a team just like yours' }), btn('Practise every plan', () => run(list.filter((q) => q.paths.some((l) => l.length))), { title: 'Compares all the plans in this list' })]),
-    h('div', { class: 'fallmap' }, h('div', { class: 'stage' }, canvas)),
+    h('div', { class: 'fallmap' }, h('div', { class: 'stage', style: shape(a) }, canvas)),
     h('p', { class: 'soft hint' }, s?.falls.length ? `Crosses show where your players fell, in each player's colour${s.falls.length >= FALLS ? `: the latest ${FALLS}` : ''}.` : 'Once this plan has been played, crosses show where your players fall.'),
     h('div', { class: 'card compare' }, h('table', { class: 'pick' }, h('thead', {}, h('tr', {}, h('th', {}, 'Plan'), ...['Rounds', 'Won', 'Against expected', 'First kill', atk ? 'Planted' : 'They planted', atk ? 'Held after plant' : 'Retaken'].map((v) => h('th', { class: 'n' }, v)))),
       h('tbody', {}, rows.map(([q, r]) => h('tr', { class: q.id === t.id ? 'picked' : '', onclick: () => open(q.id) }, h('td', {}, h('button', { type: 'button', class: 'nick', 'aria-pressed': q.id === t.id }, q.name)), cell(r?.n ?? 0), r?.n ? [cell(`${pct(r.w, r.n)}%`), cell(gap(edge(r))), cell(`${pct(r.first, r.n)}%`), cell(`${pct(r.planted, r.n)}%`), cell(r.planted ? `${pct(r.held, r.planted)}%` : '-')] : Array.from({ length: 5 }, () => cell(h('span', { class: 'soft' }, '-')))))))));
@@ -67,7 +69,7 @@ export function advice(s: PlanStats, t: Tactic, names: string[]): string[] {
   if (s.n < 20) return [`Too few rounds to say. Play it ${20 - s.n} more times, or practise it.`];
   const out: string[] = [], atk = t.side === 'atk', firsts = s.f.reduce((a, b) => a + b, 0), i = s.f.indexOf(Math.max(...s.f)), share = pct(s.f[i], firsts), plant = pct(s.planted, s.n), after = pct(s.held, s.planted), late = pct(s.lost['Time ran out'] ?? 0, s.n);
   if (late >= 10) out.push(`Time runs out in ${late}% of rounds. Move in sooner or shorten the routes.`);
-  if (atk && plant < 45) out.push(`The bomb goes down in only ${plant}% of rounds. Most attacks end on the way in.`);
+  if (atk && plant < 45) out.push(`The bomb goes down in only ${plant}% of rounds. Most rounds end on the way in.`);
   if (atk && plant >= 60 && after < 50 && !t.eco) out.push(`You reach the site but win only ${after}% once the bomb is down.`);
   if (!atk && plant >= 80) out.push(`They plant in ${plant}% of rounds.`);
   if (!atk && s.planted >= 12 && after < 35 && !t.eco) out.push(`You retake the site only ${after}% of the time.`);

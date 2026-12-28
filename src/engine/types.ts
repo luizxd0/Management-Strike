@@ -1,4 +1,4 @@
-import { ARENAS, MH, MW, clear, dist, field, setCustom, siteCentre, snap, type Arena, type ArenaDef, type Lane, type Pt, type Site } from './maps.ts';
+import { ARENAS, TRAINING, clear, dist, field, setCustom, build, isArenaDef, problems, siteCentre, snap, type Arena, type ArenaDef, type Lane, type Pt, type Site } from './maps.ts';
 
 export const STATS = ['aim', 'reflex', 'strategy', 'teamplay', 'nerve', 'utility'] as const;
 export type Stat = (typeof STATS)[number];
@@ -23,7 +23,7 @@ export const NADES = ['smoke', 'flash', 'he', 'molotov'] as const;
 export type Nade = (typeof NADES)[number];
 /** A planned throw. 'go' means on the call: when attackers move in, or when defenders hear a push. */
 export interface Throw { slot: number; kind: Nade; at: Pt; when: 'go' | number }
-export interface Tactic { id: string; name: string; map: string; side: 'atk' | 'def'; site: Site; tempo: Tempo; paths: Pt[][]; nades: Throw[]; own?: boolean; /** For rounds when the team is saving money. */ eco?: boolean }
+export interface Tactic { id: string; name: string; map: string; side: 'atk' | 'def'; site: Site; tempo: Tempo; paths: Pt[][]; nades: Throw[]; own?: boolean; /** On ready-made Counter-Terrorist plans: which spots each player holds. */ hold?: Lane[]; /** For rounds when the team is saving money. */ eco?: boolean }
 
 export type Rng = () => number;
 /** Small seeded generator. The state object is saved with the career. */
@@ -40,24 +40,30 @@ export function rngFrom(state: { s: number }): Rng {
 function ambush(a: Arena, at: Pt, ways: Pt[], n: number): Pt[] {
   const near = field(a, snap(a, at)), found: Pt[] = [];
   const spots: { q: Pt; v: number }[] = [];
-  for (let y = 1; y < MH - 1; y++) for (let x = 1; x < MW - 1; x++) {
-    const walk = near[y * MW + x]; if (!(walk < 9)) continue;
-    const q = { x: x + 0.5, y: y + 0.5 };
+  for (let z = 0; z < a.floors; z++) for (let y = 1; y < a.h - 1; y++) for (let x = 1; x < a.w - 1; x++) {
+    const walk = near[(z * a.h + y) * a.w + x]; if (!(walk < 9)) continue;
+    const q: Pt = { x: x + 0.5, y: y + 0.5, ...(a.floors > 1 && { z }) };
     spots.push({ q, v: ways.filter((w) => clear(a, w, q)).length * 6 + Math.abs(walk - 5) * 0.4 });
   }
   spots.sort((p, q) => p.v - q.v);
   for (const gap of [3.2, 1.8, 0]) for (const { q } of spots) if (found.length < n && found.every((f) => dist(f, q) > gap)) found.push(q);
   return found;
 }
+/** Where five players stand when each holds A, the middle or B. Your own spots come first, then the ones worked out for the map. */
+export function posts(a: Arena, hold: Lane[], own: Spots = {}): Pt[][] {
+  const used: Record<Lane, number> = { A: 0, M: 0, B: 0 }, all = (l: Lane) => { const mine = own[l] ?? []; return [...mine, ...a.holds[l].filter((q) => mine.every((k) => dist(k, q) > 2))]; };
+  return hold.map((l) => { const s = all(l); return [snap(a, s[used[l]++ % s.length])]; });
+}
+/** Spots a team picked itself for holding A, the middle and B. */
+export type Spots = Partial<Record<Lane, Pt[]>>;
 function presets(a: Arena): Tactic[] {
   const atk = (name: string, site: Site, tempo: Tempo, lanes: string): Tactic => ({
     id: `${a.id}:${name}`, name, map: a.id, side: 'atk', site, tempo, nades: [],
-    paths: [...lanes].map((l, i) => a.lanes[l as Lane].map((q, k) => snap(a, k ? { x: q.x + (i % 3) - 1, y: q.y + (i % 2) } : q))),
+    paths: [...lanes].map((l, i) => a.lanes[l as Lane].map((q, k) => snap(a, k ? { x: q.x + (i % 3) - 1, y: q.y + (i % 2), z: q.z } : q))),
   });
   const def = (name: string, lanes: string): Tactic => {
-    const used: Record<Lane, number> = { A: 0, M: 0, B: 0 };
-    return { id: `${a.id}:${name}`, name, map: a.id, side: 'def', site: 'A', tempo: 'normal', nades: [],
-      paths: ([...lanes] as Lane[]).map((l) => [snap(a, a.holds[l][used[l]++ % a.holds[l].length])]) };
+    const hold = [...lanes] as Lane[];
+    return { id: `${a.id}:${name}`, name, map: a.id, side: 'def', site: 'A', tempo: 'normal', nades: [], hold, paths: posts(a, hold) };
   };
   const ways = (['A', 'M', 'B'] as const).map((l) => snap(a, a.lanes[l].at(-1)!));
   const stack = (site: Site): Tactic => ({ id: `${a.id}:Stack ${site}`, name: `Stack ${site}`, map: a.id, side: 'def', site: 'A', tempo: 'normal', nades: [], paths: ambush(a, siteCentre(a, site), ways, 5).map((q) => [q]) });
@@ -69,5 +75,5 @@ function presets(a: Arena): Tactic[] {
   ];
 }
 export const PRESETS: Tactic[] = ARENAS.flatMap(presets);
-/** Puts a career's own maps into play and rebuilds the ready-made plans to match. */
-export function useMaps(defs: ArenaDef[]) { setCustom(defs); PRESETS.length = 0; PRESETS.push(...ARENAS.flatMap(presets)); }
+/** Puts player-made maps next to the built-in ones and rebuilds the ready-made plans to match. The maps in `training` are left out of matches. */
+export function useMaps(defs: ArenaDef[], training: string[] = []) { setCustom(defs); TRAINING.clear(); for (const id of training) TRAINING.add(id); PRESETS.length = 0; PRESETS.push(...ARENAS.flatMap(presets)); }
