@@ -5,7 +5,7 @@ import { PRESETS, ROLES, STATS, rngFrom, type Player, type Stat } from '../src/e
 import { Match, type Side } from '../src/engine/match.ts';
 
 const [n, a, b] = process.argv.slice(2, 5).map(Number), skill = process.argv[5], only = process.argv[6];
-const five = (v: number, up?: string): Player[] => ROLES.map((role, id) => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 90, energy: 100, focus: 'aim', kills: 0, deaths: 0, matches: 0,
+const five = (v: number, up?: string): Player[] => ROLES.map((role, id) => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 90, focus: 'aim', kills: 0, deaths: 0, matches: 0,
   stats: Object.fromEntries(STATS.map((s) => [s, s === up ? 95 : v])) as Record<Stat, number> }));
 let wins = 0, atk = 0, rounds = 0;
 for (let i = 0; i < n; i++) {

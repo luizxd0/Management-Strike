@@ -9,7 +9,7 @@ export { DEFUSE, GUNS, HEAR, NADE_INFO, PLANT, type Gun, type GunId } from './ge
 const ROUND = 80, SPEED = 4.9, GO = { fast: 0, normal: 24, slow: 42 };
 const STOCK = { atk: { pistol: GUNS.glock, better: GUNS.tec9, smg: GUNS.mac10, light: GUNS.galil }, def: { pistol: GUNS.usp, better: GUNS.fiveseven, smg: GUNS.mp9, light: GUNS.famas } };
 export const REACH = 21, SMOKE_R = 2.6, FIRE_R = FIRE.atk.r, FLASH_R = 13;
-const BAG: Record<Player['role'], Nade[]> = { Entry: ['flash', 'he', 'flash', 'molotov'], Marksman: ['flash', 'smoke'], Support: ['smoke', 'flash', 'flash', 'he'], Lurker: ['smoke', 'flash', 'he'], Captain: ['smoke', 'molotov', 'flash', 'he'] };
+const BAG: Record<Player['role'], Nade[]> = { Entry: ['flash', 'he', 'flash', 'molotov'], AWP: ['flash', 'smoke'], Support: ['smoke', 'flash', 'flash', 'he'], Lurker: ['smoke', 'flash', 'he'], Captain: ['smoke', 'molotov', 'flash', 'he'] };
 
 /** How a team spends: `auto` follows the usual economy rules, `save` buys nothing, `force` spends everything. */
 export type Buying = 'auto' | 'save' | 'force';
@@ -75,7 +75,7 @@ export class Match {
   get attackers(): 0 | 1 { const n = this.round, flip = n < 24 ? n >= 12 : Math.floor((n - 24) / 3) % 2 === 1; return (flip ? 1 - this.first : this.first) as 0 | 1; }
   get goal() { const low = Math.min(...this.score); return low < 12 ? 13 : 13 + 3 * (Math.floor((low - 12) / 3) + 1); }
   alive(team: 0 | 1) { return this.f.filter((x) => x.team === team && x.hp > 0); }
-  stat(f: Fighter, s: keyof Player['stats']) { return f.p.stats[s] * (0.86 + 0.14 * f.p.energy / 100); }
+  stat(f: Fighter, s: keyof Player['stats']) { return f.p.stats[s]; }
 
   private startRound() {
     this.doors = []; this.arena.doors.forEach((_, i) => setDoor(this.arena, i, false));
@@ -140,14 +140,14 @@ export class Match {
     if (pistols) {
       wants(plan);
       if (role === 'Support') kit();
-      if (role === 'Entry' || role === 'Lurker') vest(); else if (role === 'Marksman') sidearm(GUNS.p250, 0);
+      if (role === 'Entry' || role === 'Lurker') vest(); else if (role === 'AWP') sidearm(GUNS.p250, 0);
       return wants(BAG[role]);
     }
     const guard = f.armor < 60 ? KEVLAR : 0, long = this.rifle(f);
-    const awp = role === 'Marksman' && (!f.main || f.main.gun.cost < 1800 || budget >= GUNS.awp.cost + 1500) && primary(GUNS.awp, guard);
+    const awp = role === 'AWP' && (!f.main || f.main.gun.cost < 1800 || budget >= GUNS.awp.cost + 1500) && primary(GUNS.awp, guard);
     if (!awp && (f.main?.gun.cost ?? 0) < 1800) {
-      const smg = ahead && role !== 'Captain' && role !== 'Marksman' && primary(stock.smg, guard);
-      if (!smg && !primary(long, guard) && !(role === 'Marksman' && primary(GUNS.ssg08, guard)) && !primary(stock.light, guard)) primary(stock.smg, guard);
+      const smg = ahead && role !== 'Captain' && role !== 'AWP' && primary(stock.smg, guard);
+      if (!smg && !primary(long, guard) && !(role === 'AWP' && primary(GUNS.ssg08, guard)) && !primary(stock.light, guard)) primary(stock.smg, guard);
     }
     if (!f.main && !(role === 'Entry' && sidearm(GUNS.deagle, guard)) && !sidearm(stock.better, guard)) sidearm(GUNS.p250, 0);
     vest();
@@ -418,7 +418,7 @@ export class Match {
   private wants(f: Fighter, h: Held) {
     if (!h.mag && !h.spare) return false;
     if (h.gun.kind === 'pistol') return h.gun.cost > f.side.gun.cost || (!f.side.mag && !f.side.spare);
-    return !f.main || (!f.main.mag && !f.main.spare) || (h.gun.cost >= f.main.gun.cost + 700 && (h.gun.kind !== 'sniper' || f.p.role === 'Marksman'));
+    return !f.main || (!f.main.mag && !f.main.spare) || (h.gun.cost >= f.main.gun.cost + 700 && (h.gun.kind !== 'sniper' || f.p.role === 'AWP'));
   }
   /** Like Counter-Strike, the dead leave their best gun, their best grenade and their kit. */
   private spill(e: Fighter) {

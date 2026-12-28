@@ -16,7 +16,7 @@ export interface AdminList { off: string[]; rows: Entry[] }
 export const entries = () => ask<AdminList>('admin/maps');
 export const accept = (r: Entry, official: boolean) => ask<AdminList>('admin/decide', { id: r.id, mark: r.mark, accept: true, official });
 export const reject = (r: Entry, note: string) => ask<AdminList>('admin/decide', { id: r.id, mark: r.mark, accept: false, note });
-export const setOfficial = (id: number, on: boolean) => ask<AdminList>('admin/official', { id, on });
+export const makeOfficial = (id: number) => ask<AdminList>('admin/official', { id, on: true });
 export const turn = (id: number | string, on: boolean) => ask<AdminList>('admin/turn', { id, on });
 
 export interface Person { id: string; name: string; role: 'player' | 'admin' | 'owner'; blocked: boolean; made: number; seen: number; team: string; maps: number }

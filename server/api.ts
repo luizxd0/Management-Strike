@@ -41,6 +41,7 @@ export function gameApi(dir: string, { signUps = 10 } = {}) {
       case 'POST account/password': { const q = await json(req); await guess(me.id, () => people.change(me.id, q.old, q.password, token), 'Your old password is wrong.'); return; }
       case 'GET career': return people.career(me.id);
       case 'POST career': return people.keep(me.id, Number(url.searchParams.get('rev')), (url.searchParams.get('mark') ?? '').slice(0, 40), await raw(req, 'application/gzip', CAREER));
+      case 'GET ranking': return people.ranking();
       case 'GET maps': return { ...maps.shared(), mine: maps.mine(me.id), ...(me.admin && { waiting: maps.waiting() }) };
       case 'POST maps/publish': return maps.publish(me.id, await json(req, MAP));
       case 'POST maps/withdraw': return maps.withdraw(me.id, (await json(req)).key);

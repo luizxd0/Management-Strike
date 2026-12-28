@@ -19,6 +19,8 @@ const STEPS = [`
   CREATE TABLE switched_off (map TEXT PRIMARY KEY) STRICT;
 `, `
   ALTER TABLE maps ADD COLUMN official INTEGER NOT NULL DEFAULT 0;
+`, `
+  ALTER TABLE careers ADD COLUMN ranked TEXT;
 `];
 
 export function openDb(dir: string) {

@@ -11,12 +11,14 @@ export interface Fixture { a: number; b: number; score?: [number, number]; map?:
 export interface Day { kind: 'league' | 'cup'; label: string; games: Fixture[]; done: boolean }
 export interface Offer { player: number; team: number; fee: number }
 export interface News { day: string; text: string }
-export type Intensity = 'light' | 'normal' | 'hard';
 /** A map of your own. Once published, `key` proves it is yours, and `pub` is its number on the game server. */
 export type OwnMap = ArenaDef & { key?: string; pub?: number };
+/** What you decide about a player when you create your squad. */
+export interface Rookie { nick: string; name: string; country: string }
 export interface Career {
-  v: 1; rng: { s: number }; season: number; day: number; days: Day[]; teams: Team[]; players: Record<number, Player>; free: number[]; me: number;
-  tactics: Tactic[]; plan: Record<string, { atk: string; def: string; ecoAtk?: string; ecoDef?: string }>; listed: number[]; offers: Offer[]; news: News[]; intensity: Intensity; practice: string; buying: Buying; nextId: number;
+  /** Goes up when everyone starts afresh. Older careers cannot be opened any more. */
+  v: 2; rng: { s: number }; season: number; day: number; days: Day[]; teams: Team[]; players: Record<number, Player>; free: number[]; me: number;
+  tactics: Tactic[]; plan: Record<string, { atk: string; def: string; ecoAtk?: string; ecoDef?: string }>; listed: number[]; offers: Offer[]; news: News[]; practice: string; buying: Buying; nextId: number;
   /** The maps you made. They are for training, until an admin accepts them. */
   custom: OwnMap[];
   /** Spots you picked for holding A, the middle and B on each map. */
@@ -68,16 +70,24 @@ const bell = (r: Rng) => (r() + r() + r() - 1.5) / 1.5;
 export const clock = (c: Career) => `Season ${c.season}, day ${Math.min(c.day + 1, c.days.length)}`;
 const say = (c: Career, text: string) => { c.news.unshift({ day: clock(c), text }); c.news.length = Math.min(c.news.length, 60); };
 
-function makePlayer(c: Career, r: Rng, level: number, role: Player['role'], from = ''): Player {
+/** How old the five players of a new squad are. */
+export const ROOKIE = 15;
+/** Five players to start from, for someone who does not want to make up every name. */
+export function rookies(seed: number): Rookie[] {
+  const r = rngFrom({ s: seed | 0 }), five: Rookie[] = [];
+  while (five.length < 5) { const country = pick(r, COUNTRIES), [first, last] = PEOPLE[country], q = { nick: pick(r, HEAD) + pick(r, TAIL), name: `${pick(r, first)} ${pick(r, last)}`, country }; if (five.every((o) => o.nick !== q.nick && o.name !== q.name)) five.push(q); }
+  return five;
+}
+function makePlayer(c: Career, r: Rng, level: number, role: Player['role'], from = '', own?: Rookie): Player {
   const used = new Set(Object.values(c.players).map((p) => p.nick));
   let nick = '';
   do nick = pick(r, HEAD) + pick(r, TAIL); while (used.has(nick) && used.size < HEAD.length * TAIL.length);
   if (used.has(nick)) nick += c.nextId;
   const country = from || pick(r, COUNTRIES), [first, last] = PEOPLE[country], age = 17 + Math.floor(r() * 15);
-  const lean: Partial<Record<Stat, number>> = { Entry: { reflex: 6, strategy: -5 }, Marksman: { aim: 6, teamplay: -4 }, Support: { utility: 9, teamplay: 5, aim: -5 }, Lurker: { nerve: 8, teamplay: -5 }, Captain: { strategy: 10, aim: -6 } }[role];
+  const lean: Partial<Record<Stat, number>> = { Entry: { reflex: 6, strategy: -5 }, AWP: { aim: 6, teamplay: -4 }, Support: { utility: 9, teamplay: 5, aim: -5 }, Lurker: { nerve: 8, teamplay: -5 }, Captain: { strategy: 10, aim: -6 } }[role];
   const stats = Object.fromEntries(STATS.map((s) => [s, clamp(Math.round(level + (lean[s] ?? 0) + bell(r) * 9), 15, 97)])) as Record<Stat, number>;
-  const p: Player = { id: c.nextId++, nick, name: `${pick(r, first)} ${pick(r, last)}`, country, age, role, stats, potential: 0, energy: 100, focus: 'aim', kills: 0, deaths: 0, matches: 0 };
-  p.potential = clamp(Math.round(overall(p) + Math.max(0, 27 - age) * (0.8 + r() * 2.2) + 2), 30, 97);
+  const p: Player = { id: c.nextId++, nick, name: `${pick(r, first)} ${pick(r, last)}`, country, age, role, stats, potential: 0, ...own, ...(own && { age: ROOKIE }), focus: 'aim', kills: 0, deaths: 0, matches: 0 };
+  p.potential = clamp(Math.round(overall(p) + Math.max(0, 27 - p.age) * (0.8 + r() * 2.2) + 2), 30, 97);
   c.players[p.id] = p;
   return p;
 }
@@ -93,20 +103,23 @@ function settle(c: Career) {
   }
   c.homes = true;
 }
-export function newCareer(name: string, tag: string, color: string, seed: number): Career {
+/** Your squad starts with the five players you made up, or with drawn ones. */
+export function newCareer(name: string, tag: string, color: string, seed: number, five = rookies(seed)): Career {
   useMaps([]);
-  const c: Career = { v: 1, homes: true, custom: [], holds: {}, stats: {}, trials: {}, form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length + BEGINNERS.length - 1, tactics: [], plan: {}, listed: [], offers: [], news: [], intensity: 'normal', practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
-  const r = rngFrom(c.rng); [...TEAMS, ...BEGINNERS.slice(0, -1)].forEach((n, i) => found(c, r, n, Math.floor(i / 8))); found(c, r, name, LAST, { tag, color });
+  const c: Career = { v: 2, homes: true, custom: [], holds: {}, stats: {}, trials: {}, form: {}, notes: {}, rng: { s: seed | 0 }, season: 1, day: 0, days: [], teams: [], players: {}, free: [], me: TEAMS.length + BEGINNERS.length - 1, tactics: [], plan: {}, listed: [], offers: [], news: [], practice: ARENAS[0].id, buying: 'auto', nextId: 1 };
+  const r = rngFrom(c.rng); [...TEAMS, ...BEGINNERS.slice(0, -1)].forEach((n, i) => found(c, r, n, Math.floor(i / 8))); found(c, r, name, LAST, { tag, color, five });
   for (let i = 0; i < 45; i++) c.free.push(makePlayer(c, r, 32 + r() * 38, pick(r, ROLES)).id);
   for (const a of ARENAS) c.plan[a.id] = { atk: `${a.id}:Split A`, def: `${a.id}:Two, one, two` };
   schedule(c, r);
   say(c, `${name} starts out in ${inTier(LAST)}. Finish in the top two to climb.`);
   return c;
 }
-/** Founds a team and its five players. `own` is the name tag and colour of your team. */
-function found(c: Career, r: Rng, n: string, div: number, own?: { tag: string; color: string }) {
-  const i = c.teams.length, mine = !!own, base = LEVEL[div] + bell(r) * 4 - (mine ? 1 : 0);
-  const home = mine ? '' : homeOf(r), ids = ROLES.map((role) => makePlayer(c, r, base + bell(r) * 4, role, r() < 0.75 ? home : '').id);
+/** Founds a team and its five players. `own` is the tag, the colour and the players of your team. Every new squad starts at the same level. */
+function found(c: Career, r: Rng, n: string, div: number, own?: { tag: string; color: string; five: Rookie[] }) {
+  const i = c.teams.length, mine = !!own, base = mine ? LEVEL[div] - 1 : LEVEL[div] + bell(r) * 4;
+  const home = mine ? '' : homeOf(r), ids = ROLES.map((role, k) => (own ? makePlayer(c, r, base, role, '', own.five[k]) : makePlayer(c, r, base + bell(r) * 4, role, r() < 0.75 ? home : '')).id);
+  // Nobody else goes by a nickname you picked.
+  if (own) for (const p of Object.values(c.players)) if (!ids.includes(p.id) && own.five.some((q) => q.nick.toLowerCase() === p.nick)) p.nick += p.id;
   c.teams.push({ id: i, name: n, tag: own ? own.tag : n.split(' ').map((w) => w[0]).join('').padEnd(3, n.slice(1).toUpperCase()).slice(0, 3).toUpperCase(), color: own ? own.color : COLORS[i % COLORS.length], div, ids,
     money: mine ? 25000 : MONEY[div], fans: FANS[div], maps: Object.fromEntries(ARENAS.map((a) => [a.id, Math.round(35 + r() * 45)])), won: 0, lost: 0, diff: 0, cups: 0, titles: 0 });
 }
@@ -153,11 +166,9 @@ export function swap(c: Career, a: number, b: number): boolean {
   const { ids } = mine(c), i = ids.indexOf(a), j = ids.indexOf(b); if (i < 0 || j < 0 || i === j) return false;
   [ids[i], ids[j]] = [ids[j], ids[i]]; return true;
 }
-/** What a player is worth today: tired players perform worse. */
-export const ready = (p: Player) => overall(p) * (0.86 + 0.14 * p.energy / 100);
-/** Fields the five in best shape. Anyone already playing keeps their number. */
+/** Fields your five strongest. Anyone already playing keeps their number. */
 export function bestFive(c: Career): boolean {
-  const { ids } = mine(c), best = [...ids].sort((a, b) => ready(c.players[b]) - ready(c.players[a])).slice(0, 5), fresh = best.filter((x) => ids.indexOf(x) > 4); if (!fresh.length) return false;
+  const { ids } = mine(c), best = [...ids].sort((a, b) => overall(c.players[b]) - overall(c.players[a])).slice(0, 5), fresh = best.filter((x) => ids.indexOf(x) > 4); if (!fresh.length) return false;
   for (const out of ids.slice(0, 5).filter((x) => !best.includes(x))) swap(c, out, fresh.shift()!);
   return true;
 }
@@ -263,11 +274,13 @@ export function setHold(c: Career, map: string, lane: Lane, spots: Pt[]) {
 }
 /** Forgets a plan's record. */
 export function forget(c: Career, id: string) { delete c.form[id]; delete c.stats[id]; delete c.trials[id]; }
+/** Forgets how every plan did, in matches and in practice, on all maps. The plans themselves stay. */
+export function forgetAll(c: Career) { c.form = {}; c.stats = {}; c.trials = {}; }
 /** Plays equal teams on a map, one match per step, so the page stays responsive. */
 export function* balance(map: string, matches: number): Generator<{ atk: number; rounds: number }> {
   let atk = 0, rounds = 0;
   for (let i = 0; i < matches; i++) {
-    const r = rngFrom({ s: i * 7919 + 11 }), players = () => ROLES.map((role, id): Player => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 60, energy: 100, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, 60])) as Record<Stat, number> }));
+    const r = rngFrom({ s: i * 7919 + 11 }), players = () => ROLES.map((role, id): Player => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 60, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, 60])) as Record<Stat, number> }));
     const side = (): Side => ({ name: '', tag: '', color: '', players: players(), know: 50, buying: 'auto', atk: aiTactic(r, map, 'atk'), def: aiTactic(r, map, 'def') });
     const m = new Match(map, [side(), side()], r);
     m.onRound = () => { for (const s of m.sides) { s.atk = aiTactic(r, map, 'atk'); s.def = aiTactic(r, map, 'def'); } };
@@ -323,7 +336,7 @@ export function finishDay(c: Career, m: Match | null) {
     const k = `${foe(c, g).id}:${m.arena.id}`; c.notes[k] = scout(c.notes[k], m, findPlan);
     const won = m.score[0] > m.score[1];
     say(c, `${d.label}: ${won ? 'beat' : 'lost to'} ${foe(c, g).name} ${m.score[0]}-${m.score[1]} on ${m.arena.name}.`);
-    for (const f of m.f) { f.p.kills += f.k; f.p.deaths += f.d; f.p.matches++; if (f.team === 0) { f.p.energy = clamp(f.p.energy - 14, 20, 100); f.p.stats.nerve = Math.min(97, f.p.stats.nerve + 0.15); } }
+    for (const f of m.f) { f.p.kills += f.k; f.p.deaths += f.d; f.p.matches++; if (f.team === 0) f.p.stats.nerve = Math.min(97, f.p.stats.nerve + 0.15); }
     me.maps[m.arena.id] = Math.min(100, me.maps[m.arena.id] + 2);
   }
   if (d.kind === 'cup') cupNext(c, d, r);
@@ -351,14 +364,13 @@ function money(c: Career) {
   if (me.money < 0) say(c, 'The account is overdrawn. You cannot sign anyone until it recovers.');
 }
 function train(c: Career, r: Rng) {
-  const k = { light: 0.6, normal: 1, hard: 1.5 }[c.intensity], tire = { light: 0, normal: 3, hard: 8 }[c.intensity], me = mine(c);
+  const me = mine(c);
   for (const p of squad(c, me)) {
     const room = Math.max(0, p.potential - overall(p)), youth = p.age < 21 ? 1.3 : p.age < 25 ? 1 : p.age < 29 ? 0.6 : 0.3;
-    const gain = k * youth * (0.12 + Math.min(20, room) * 0.03) * (p.energy > 45 ? 1 : 0.4) * (0.7 + r() * 0.6);
+    const gain = youth * (0.12 + Math.min(20, room) * 0.03) * (0.7 + r() * 0.6);
     p.stats[p.focus] = Math.min(97, p.stats[p.focus] + (room > 0 ? gain : gain * 0.15));
-    p.energy = clamp(p.energy + 15 - tire, 20, 100);
   }
-  me.maps[c.practice] = Math.min(100, me.maps[c.practice] + 1.5 * k);
+  me.maps[c.practice] = Math.min(100, me.maps[c.practice] + 1.5);
 }
 
 // --- Transfers ----------------------------------------------------------------------
@@ -447,7 +459,6 @@ function endSeason(c: Career, r: Rng) {
       if (p.age > 28 && (s === 'aim' || s === 'reflex')) p.stats[s] = Math.max(15, p.stats[s] - r() * (p.age - 27) * 0.8);
       else if (!own && room > 0) p.stats[s] = Math.min(97, p.stats[s] + room * (0.1 + r() * 0.25));
     }
-    p.energy = 100;
   }
   // Older players retire from free agency and newcomers take their place.
   c.free = c.free.filter((id) => { const out = c.players[id].age > 33; if (out) delete c.players[id]; return !out; });
@@ -461,7 +472,7 @@ function endSeason(c: Career, r: Rng) {
 // --- Saves --------------------------------------------------------------------------
 export function parseSave(text: string): Career {
   const c = JSON.parse(text) as Career;
-  const ok = c?.v === 1 && Array.isArray(c.teams) && [40, TIERS.length * 8].includes(c.teams.length) && Array.isArray(c.days) && c.players && c.teams.every((t) => /^#[0-9a-f]{6}$/i.test(t.color) && t.ids.every((i) => c.players[i]));
+  const ok = c?.v === 2 && Array.isArray(c.teams) && [40, TIERS.length * 8].includes(c.teams.length) && Array.isArray(c.days) && c.players && c.teams.every((t) => /^#[0-9a-f]{6}$/i.test(t.color) && t.ids.every((i) => c.players[i]));
   if (!ok) throw new Error('That file is not a Management Strike save.');
   // Saves from before grenades and custom maps.
   c.custom = (Array.isArray(c.custom) ? c.custom : []).filter(isArenaDef);

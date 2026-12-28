@@ -5,7 +5,7 @@ import { ask, Told } from './net.ts';
 /** `rev` is the version in the account that this career goes on from, and `by` marks what this page has written. */
 interface Note { rev: number; dirty: boolean; by: string }
 export interface Kept { rev: number; mark: string; at: number; career: string | null }
-const WHY = 'Not saved to your account yet. Trying again.', OLD = ['management-strike', 'eco-round'];
+const WHY = 'Not saved to your account yet. Trying again.';
 let key = '', note: Note = { rev: 0, dirty: false, by: '' }, now: C.Career | null = null, turn = 0, timer = 0, busy: Promise<void> | null = null, held = false, pause = 0;
 export const cloud = { /** Shown to the player while something is not saved. */ trouble: '', changed: () => {}, /** The account holds a career that was played somewhere else. */ clash: (_there: Kept) => {} };
 const say = (t: string) => { if (cloud.trouble !== t) { cloud.trouble = t; cloud.changed(); } };
@@ -42,8 +42,4 @@ export function choose(there: Kept, mine: boolean): C.Career | null {
 export async function close() { await push(); if (note.dirty) await push(); clearTimeout(timer); timer = 0; const safe = !note.dirty; if (safe) clear(); now = null; note = { rev: 0, dirty: false, by: '' }; return safe; }
 export const unsaved = () => note.dirty;
 
-/** A career from before there were accounts, still in this browser. */
-export const older = (): C.Career | null => { try { for (const k of OLD) { const c = parse(localStorage.getItem(k)); if (c) return c; } } catch { /* no storage */ } return null; };
-/** Puts that career into the account. Once it is safely there, it is set aside, so it is not offered again. */
-export async function adopt(c: C.Career) { keep(c); await push(); if (note.dirty) return; try { for (const k of OLD) { const t = localStorage.getItem(k); if (t) { localStorage.setItem(`${k}-before-accounts`, t); localStorage.removeItem(k); } } } catch { /* it is offered again */ } }
 addEventListener('visibilitychange', () => { if (document.hidden) void push(); });

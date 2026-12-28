@@ -8,7 +8,7 @@ import { PRESETS, ROLES, STATS, rngFrom, useMaps, type Player, type Stat } from 
 import { Match, type Side } from '../src/engine/match.ts';
 import * as C from '../src/engine/career.ts';
 
-const five = (): Player[] => ROLES.map((role, id) => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 90, energy: 100, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, 60])) as Record<Stat, number> }));
+const five = (): Player[] => ROLES.map((role, id) => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 90, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, 60])) as Record<Stat, number> }));
 const side = (map: string, atk: string): Side => ({ name: '', tag: '', color: '', players: five(), know: 50, buying: 'auto', atk: PRESETS.find((t) => t.id === `${map}:${atk}`)!, def: PRESETS.find((t) => t.id === `${map}:Two, one, two`)! });
 const tunnel = twoFloors('map:1'), a = build(tunnel);
 /** An empty 40 by 28 room with whatever is put in it. */

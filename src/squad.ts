@@ -3,7 +3,8 @@ import { pool } from './engine/maps.ts';
 import * as C from './engine/career.ts';
 import { ROLES, STATS, STAT_INFO, overall, type Player, type Role, type Stat } from './engine/types.ts';
 import { countryName } from './flags.ts';
-import { face, flag, grade, skill } from './parts.ts';
+import { me as account } from './account.ts';
+import { badge, face, flag, grade, skill } from './parts.ts';
 import { btn, choose, h, head, money, toast, type Ctx, type Kid } from './ui.ts';
 
 let sel = -1;
@@ -22,9 +23,8 @@ export function squadPage(ctx: Ctx): Kid {
     const bench = i > 4, wanted = moving >= 0 && moving !== p.id && plays(moving) === bench, el: HTMLElement = h('div', { class: ['pcard', bench && 'sub', p.id === sel && 'picked', wanted && 'wanted', p.id === moving && 'moving'].filter(Boolean).join(' '), 'data-id': p.id },
       h('div', { class: 'top' }, h('span', { class: 'num', title: bench ? 'On the bench' : `Number ${i + 1} in your tactics` }, bench ? 'Bench' : i + 1), face(p, me.color, 58), h('div', { class: 'ovr', title: 'Overall' }, Math.round(overall(p)))),
       h('button', { type: 'button', class: 'nick', 'aria-pressed': p.id === sel, onclick: () => { if (wanted) trade(moving, p.id); else { sel = p.id; ctx.show(); } } }, flag(p.country), p.nick),
-      h('small', {}, i === 2 ? `${p.role}, has the bomb` : p.role, c.listed.includes(p.id) && h('b', { class: 'sale' }, ' For sale')),
+      h('small', {}, `${p.role}, ${p.age}`, i === 2 && ', has the bomb', c.listed.includes(p.id) && h('b', { class: 'sale' }, ' For sale')),
       h('div', { class: 'mini' }, STATS.map((s) => h('span', { title: STAT_INFO[s][0] }, STAT_INFO[s][0].replace(' play', ''), grade(p.stats[s])))),
-      h('div', { class: 'energy', title: 'Tired players perform worse' }, h('span', {}, 'Energy'), h('div', {}, h('i', { style: `width:${p.energy}%;background:${p.energy < 45 ? '#ff6a48' : p.energy < 70 ? '#f0b83f' : '#6fd46a'}` })), h('span', {}, Math.round(p.energy))),
       p.id === moving ? btn('Cancel', () => { moving = -1; ctx.show(); }, { class: 'do' }) : wanted ? btn(bench ? 'Bring in' : 'Replace', () => trade(moving, p.id), { class: 'do go' })
         : btn(bench ? 'Put in the five' : 'Bench', () => start(p.id), { class: 'do', disabled: me.ids.length <= 5, title: me.ids.length <= 5 ? 'Sign a sixth player first' : undefined, 'aria-label': `${bench ? 'Put in the five' : 'Bench'}: ${p.nick}` }));
     el.addEventListener('pointerdown', (e) => { if (e.button === 0 && e.pointerType !== 'touch' && !(e.target as Element).closest('.do')) drag(e, el, p.id, trade); });
@@ -34,21 +34,25 @@ export function squadPage(ctx: Ctx): Kid {
   const p = c.players[sel], at = place(sel), offers = c.offers.filter((o) => o.player === sel), home = C.nation(c, me), listed = c.listed.includes(sel);
   const fact = (k: string, v: Kid) => h('div', {}, h('dt', {}, k), h('dd', {}, v)), row = (label: string, el: any) => h('label', { class: 'field' }, label, el);
   const empty = Array.from({ length: Math.max(0, C.SQUAD_MAX - team.length) }, () => h('button', { type: 'button', class: 'pcard free', onclick: () => ctx.show('Market') }, h('b', {}, '+'), 'Find a player'));
-  return [head('Squad', h('span', { class: 'tm' }, flag(home), home ? `${countryName(home)}: ${team.slice(0, 5).filter((x) => x.country === home).length} of your five are from there.` : `International team. Three starters from one country would make it a national team.`),
-      btn('Pick best five', () => act(() => { moving = -1; if (!C.bestFive(c)) toast('Your best five already play.'); }), { title: 'Counts skill and energy' })),
+  const rank = C.table(c, me.div).findIndex((t) => t.id === me.id) + 1, fig = (k: string, v: Kid, more: Kid = null) => h('div', {}, h('dt', {}, k), h('dd', {}, v), more && h('small', {}, more)), left = C.income(me) - C.wages(c, me), sum = (f: (x: Player) => number) => team.reduce((n, x) => n + f(x), 0);
+  const played = c.days.flatMap((d) => { const g = C.myGame(c, d); if (!g?.score) return []; const s = g.a === c.me ? g.score : [g.score[1], g.score[0]]; return [{ won: s[0] > s[1], text: `${d.label}: ${s[0]}-${s[1]} against ${C.foe(c, g).name}` }]; }).slice(-5);
+  return [head('Squad', 'Your team, its players and what they train.', btn('Pick best five', () => act(() => { moving = -1; if (!C.bestFive(c)) toast('Your best five already play.'); }))),
+    h('section', { class: 'card about' }, h('div', { class: 'who' }, badge(me, 104), h('div', {}, h('h2', {}, me.name, h('span', { class: 'pill' }, me.tag)), h('span', { class: 'tm' }, flag(home), home ? countryName(home) : 'International team'), h('small', { title: 'Three starters from one country make it a national team' }, home ? `${team.slice(0, 5).filter((x) => x.country === home).length} of your five are from there` : 'Your five come from different countries'), h('small', {}, 'Manager: ', h('b', {}, account?.name)))),
+      h('dl', { class: 'figs' }, fig('In the bank', money(me.money), `${left < 0 ? '−' : '+'}${money(Math.abs(left))} a match day`), fig('Squad value', money(sum(C.value)), `Wages ${money(C.wages(c, me))}`), fig('Strength', C.strength(c, me).toFixed(0), `Average age ${(sum((x) => x.age) / team.length).toFixed(1)}`),
+        fig(C.TIERS[me.div], `Place ${rank}`, `${me.won} won, ${me.lost} lost`), fig('Last matches', played.length ? h('span', { class: 'form' }, played.map((x) => h('i', { class: x.won ? 'w' : 'l', title: x.text }, x.won ? 'W' : 'L'))) : 'None', `Season ${c.season}`), fig('Trophies', me.titles + me.cups, `${me.titles} ${me.titles === 1 ? 'title' : 'titles'}, ${me.cups} ${me.cups === 1 ? 'cup' : 'cups'}`), fig('Fans', money(me.fans), `With sponsors ${money(C.income(me))}`), fig('Players', `${team.length} of ${C.SQUAD_MAX}`, `${me.ids.length - 5 || 'None'} on the bench`))),
     h('div', { class: 'people' }, h('div', {},
       h('div', { class: 'rowhead' }, h('h2', {}, 'Starting five'), h('span', { class: moving >= 0 ? 'ask' : 'soft', role: 'status' }, moving >= 0 ? (plays(moving) ? `Who comes in for ${c.players[moving].nick}?` : `Who makes way for ${c.players[moving].nick}?`) : 'Drag a card onto another to swap them, or use the buttons. The number is the one in your tactics.')),
       h('div', { class: 'deck' }, team.slice(0, 5).map(card)),
       h('div', { class: 'rowhead' }, h('h2', {}, 'Bench'), h('span', { class: 'soft' }, `${team.length} of ${C.SQUAD_MAX} places used`)),
       h('div', { class: 'deck' }, team.slice(5).map((x, i) => card(x, i + 5)), empty),
       h('div', { class: 'two', style: 'margin-top:18px' },
-        h('section', { class: 'card' }, h('h2', {}, 'Training'), h('p', { class: 'soft' }, 'Hard sessions teach more but leave players tired.'), h('br'), h('div', { class: 'row' }, (['light', 'normal', 'hard'] as const).map((k) => btn(k[0].toUpperCase() + k.slice(1), () => act(() => { c.intensity = k; }), { 'aria-pressed': c.intensity === k })))),
+        h('section', { class: 'card' }, h('h2', {}, 'Training'), h('p', { class: 'soft' }, 'Everyone practises one skill after each match day. Young players learn fastest.'), h('div', { class: 'drills' }, team.map((x) => h('label', {}, h('span', { class: 'tm' }, face(x, me.color, 28), x.nick), choose(STATS.map((s) => [s, `${STAT_INFO[s][0]} ${Math.round(x.stats[s])}`]), x.focus, (v) => act(() => { x.focus = v as Stat; }), `Training for ${x.nick}`))))),
         h('section', { class: 'card' }, h('h2', {}, 'Map practice'), h('p', { class: 'soft' }, 'Knowing a map helps your team rotate and retake.'), h('br'), h('div', { class: 'row' }, pool().map((a) => btn(`${a.name} ${Math.round(me.maps[a.id])}`, () => act(() => { c.practice = a.id; }), { 'aria-pressed': c.practice === a.id })))))),
       h('aside', { class: 'card detail', 'aria-label': `About ${p.nick}` },
         h('div', { class: 'id' }, face(p, me.color, 84), h('div', {}, h('h2', {}, p.nick), h('div', {}, p.name), h('small', { class: 'tm' }, flag(p.country), `${countryName(p.country)}, age ${p.age}`)), h('div', { class: 'big' }, Math.round(overall(p)), h('small', {}, `can reach ${p.potential}`))),
         h('div', { class: 'skills' }, STATS.map((s) => skill(s, p.stats[s]))),
         row('Place', choose(me.ids.map((id, i): [string, string] => [String(i), `${i < 5 ? `Number ${i + 1}` : `Bench ${i - 4}`}${id === sel ? '' : `, swap with ${c.players[id].nick}`}`]), String(at), (v) => trade(sel, me.ids[+v]), `Place for ${p.nick}`)),
-        h('div', { class: 'pair' }, row('Role', choose(ROLES.map((r) => [r, r]), p.role, (v) => act(() => { p.role = v as Role; }), `Role for ${p.nick}`)), row('Training', choose(STATS.map((s) => [s, STAT_INFO[s][0]]), p.focus, (v) => act(() => { p.focus = v as Stat; }), `Training for ${p.nick}`))),
+        row('Role', choose(ROLES.map((r) => [r, r]), p.role, (v) => act(() => { p.role = v as Role; }), `Role for ${p.nick}`)),
         h('dl', { class: 'facts' }, fact('Value', money(C.value(p))), fact('Wage per match day', money(C.wage(p))), fact('Matches', p.matches), fact('Kills / deaths', `${p.kills} / ${p.deaths}`)),
         offers.length > 0 && btn(`${offers.length === 1 ? '1 offer' : `${offers.length} offers`} waiting in the Market`, () => ctx.show('Market'), { class: 'go wideb' }),
         h('div', { class: 'row' }, btn(listed ? 'Take off sale' : 'Put up for sale', () => act(() => { c.listed = listed ? c.listed.filter((x) => x !== sel) : [...c.listed, sel]; }), { title: 'Other teams may make offers after each match day' }),

@@ -1,7 +1,7 @@
 import './style.css';
 import { ARENA, pool } from './engine/maps.ts';
 import { AUTO } from './engine/auto.ts';
-import { NADES, ROLES, STATS, STAT_INFO, overall, type Player, type Role, type Stat } from './engine/types.ts';
+import { NADES, ROLES } from './engine/types.ts';
 import { GUNS, inHand, type Buying, type Fighter, type Match } from './engine/match.ts';
 import { armouryPage } from './armoury.ts';
 import * as C from './engine/career.ts';
@@ -19,6 +19,8 @@ import { btn, choose, h, head, money, shape, toast, type Ctx, type Kid } from '.
 import { badge, face, flag, teamName } from './parts.ts';
 import { squadPage } from './squad.ts';
 import { marketPage } from './market.ts';
+import { rankingAgain, rankingPage } from './ranking.ts';
+import { countryName } from './flags.ts';
 import { reportPage } from './report.ts';
 
 const app = document.getElementById('app')!;
@@ -46,25 +48,37 @@ cloud.cloud.clash = (there) => clash(there, c ?? null);
 net.signedOut = () => { if (!me) return; forgetMe(); void begin('You were signed out. Sign in again to go on.'); };
 async function leave() { if (!(await cloud.close()) && !confirm('Your last changes could not be saved to your account. They stay in this browser until you sign in here again. Sign out anyway?')) return void begin(); await signOut().catch(() => {}); void begin(); }
 
+/** Go on with your career, or create a squad. */
 function gate(old: C.Career | null) {
-  const before = cloud.older(), name = h('input', { id: 'n', maxlength: 22, required: true, placeholder: 'Your team name' }), tag = h('input', { id: 't', maxlength: 4, required: true, placeholder: 'TAG' }), color = h('input', { id: 'c', type: 'color', value: '#1f5fa8' });
-  const take = (b: C.Career) => { if (old && !confirm(`This replaces ${C.mine(old).name} in your account with ${C.mine(b).name}. Go on?`)) return; play(b); void cloud.adopt(c); };
-  card(h('p', {}, `Build a five, draw the plan, and climb from the ${C.TIERS.at(-1)} to ${C.TIERS[0]}.`),
-    old && h('div', { class: 'field' }, btn(`Continue with ${C.mine(old).name}`, () => play(old), { class: 'go' })),
-    before && h('div', { class: 'field' }, btn(old ? `Use ${C.mine(before).name} from this browser instead` : `Continue with ${C.mine(before).name}`, () => take(before), { class: old ? '' : 'go' }), h('small', { class: 'soft' }, 'This career is only in this browser, from before there were accounts. It moves into your account, with your maps and plans.')),
-    h('form', { onsubmit: (e: Event) => { e.preventDefault(); if (old && !confirm(`This replaces your career with ${C.mine(old).name}. Your own maps stay. Start again?`)) return; const next = C.newCareer(name.value.trim() || 'My Team', (tag.value.trim() || 'ME').toUpperCase(), color.value, crypto.getRandomValues(new Int32Array(1))[0]); if (old) C.bringMaps(next, old); play(next); save(); } },
-      h('div', { class: 'field' }, h('label', { for: 'n' }, 'Team name'), name), h('div', { class: 'field' }, h('label', { for: 't' }, 'Short tag'), tag), h('div', { class: 'field' }, h('label', { for: 'c' }, 'Team colour'), color),
-      h('div', { class: 'row' }, h('button', { type: 'submit', class: old || before ? '' : 'go' }, 'Start a new career'), importer())),
-    h('p', { class: 'soft along' }, 'Signed in as ', h('b', {}, me!.name), '. ', btn('Sign out', () => void leave(), { class: 'link' })));
+  const out = h('p', { class: 'soft along' }, 'Signed in as ', h('b', {}, me!.name), '. ', btn('Sign out', () => void leave(), { class: 'link' }));
+  if (!old) return create(null, out);
+  card(h('p', {}, `Build a five, draw the plan, and climb from the ${C.TIERS.at(-1)} to ${C.TIERS[0]}.`), h('div', { class: 'row' }, btn(`Continue with ${C.mine(old).name}`, () => play(old), { class: 'go' }), btn('Start over', () => create(old, out))), out);
 }
-const importer = () => { const f = h('input', { type: 'file', accept: '.json', hidden: true, onchange: async () => { try { const next = C.parseSave(await f.files[0].text()); play(next); save(); } catch (e: any) { toast(e.message.startsWith('That') ? e.message : 'That file could not be read.'); } } }); return [f, btn('Import a save', () => f.click())]; };
+/** A new manager names a squad and its five players. */
+function create(old: C.Career | null, out: Node) {
+  const name = h('input', { id: 'n', maxlength: 22, required: true, placeholder: 'Your squad name' }), tag = h('input', { id: 't', maxlength: 4, required: true, placeholder: 'TAG' }), color = h('input', { id: 'c', type: 'color', value: '#1f5fa8' }), say = h('p', { class: 'warn', role: 'alert' }), seed = () => crypto.getRandomValues(new Int32Array(1))[0];
+  const five = ROLES.map((role, i) => {
+    const input = (label: string, max: number) => h('input', { maxlength: max, required: true, placeholder: label, 'aria-label': `${label} of player ${i + 1}`, autocomplete: 'off' }), nick = input('Nickname', 14), full = input('Full name', 30), shown = h('span', {}, flag(null, 18));
+    const land = h('select', { required: true, 'aria-label': `Country of player ${i + 1}`, onchange: () => shown.replaceChildren(flag(land.value, 18)) }, h('option', { value: '' }, 'Country'), [...C.COUNTRIES].sort((a, b) => countryName(a).localeCompare(countryName(b))).map((k) => h('option', { value: k }, countryName(k))));
+    return { nick, full, land, row: h('div', { class: 'rookie' }, h('span', {}, h('b', {}, i + 1), h('small', { title: 'You can change the role later, under Squad' }, role)), nick, full, h('span', { class: 'land' }, shown, land)), put: (q: C.Rookie) => { nick.value ||= q.nick; full.value ||= q.name; if (!land.value) { land.value = q.country; shown.replaceChildren(flag(q.country, 18)); } } };
+  });
+  const start = (e: Event) => {
+    e.preventDefault(); const team = name.value.trim(), short = tag.value.trim().toUpperCase(), squad = five.map((f): C.Rookie => ({ nick: f.nick.value.trim(), name: f.full.value.trim(), country: f.land.value }));
+    if (!team || !short || squad.some((q) => !q.nick || !q.name || !q.country)) return void (say.textContent = 'Give your squad and all five players a name.'); if (new Set(squad.map((q) => q.nick.toLowerCase())).size < 5) return void (say.textContent = 'Each player needs a nickname of their own.');
+    if (old && !confirm(`This replaces ${C.mine(old).name} and everything they have won. Your own maps stay. Start over?`)) return;
+    const next = C.newCareer(team, short, color.value, seed(), squad); if (old) C.bringMaps(next, old); play(next); save();
+  };
+  card(h('h2', {}, 'Create your squad'), h('p', {}, `Name your squad and its first five players. They are all ${C.ROOKIE} years old, start in the ${C.TIERS.at(-1)}, and have a lot to learn.`),
+    h('form', { class: 'create', onsubmit: start }, h('div', { class: 'naming' }, h('div', { class: 'field' }, h('label', { for: 'n' }, 'Squad name'), name), h('div', { class: 'field' }, h('label', { for: 't' }, 'Short tag'), tag), h('div', { class: 'field' }, h('label', { for: 'c' }, 'Colour'), color)),
+      h('div', { class: 'rookies' }, five.map((f) => f.row)), say, h('div', { class: 'row' }, h('button', { type: 'submit', class: 'go' }, 'Start playing'), btn('Fill in the rest for me', () => { const l = C.rookies(seed()); five.forEach((f, i) => f.put(l[i])); }), old && btn('Back', () => gate(old)))), out);
+}
 
 // --- Shell -----------------------------------------------------------------------
 const ctx: Ctx = { get c() { return c; }, save, show: (p) => show(p) };
-const PAGES: Record<string, () => Kid> = { Office: office, Squad: () => squadPage(ctx), Tactics: () => tacticsPage(ctx), Maps: () => mapsPage(ctx), Market: () => marketPage(ctx), Armoury: armouryPage, Season: seasonPage, Club: clubPage };
+const PAGES: Record<string, () => Kid> = { Office: office, Squad: () => squadPage(ctx), Tactics: () => tacticsPage(ctx), Maps: () => mapsPage(ctx), Market: () => marketPage(ctx), Armoury: armouryPage, Season: seasonPage, Ranking: () => rankingPage(ctx), Settings: settingsPage };
 const ADMIN = 'Admin', pages = (): Record<string, () => Kid> => (me?.admin ? { ...PAGES, [ADMIN]: () => adminPage(ctx) } : PAGES);
 function show(p = page) {
-  const same = p === page, y = scrollY; if (!same && p === ADMIN) adminAgain(); page = p;
+  const same = p === page, y = scrollY; if (!same && p === ADMIN) adminAgain(); if (!same && p === 'Ranking') rankingAgain(); page = p;
   const me = C.mine(c);
   document.documentElement.style.setProperty('--mine', me.color);
   app.replaceChildren(h('div', { class: 'shell' }, h('nav', {}, h('div', { class: 'club' }, badge(me, 58), h('b', {}, me.name), h('small', { class: 'tm' }, flag(C.nation(c, me)), C.TIERS[me.div]), h('br'), h('small', {}, `${money(me.money)} in the bank`)), Object.keys(pages()).map((k) => btn([k, k === ADMIN && desk.waiting > 0 && h('span', { class: 'due', title: 'Maps waiting for you' }, desk.waiting)], () => show(k), { 'aria-current': k === p ? 'page' : undefined })), note), h('main', {}, pages()[p]())));
@@ -94,17 +108,7 @@ function seasonPage(): Kid {
       h('section', { class: 'card' }, h('h2', {}, 'Your calendar'), h('table', {}, c.days.map((d, i) => { const g = C.myGame(c, d), t = g && C.foe(c, g), s = g?.score && (g.a === c.me ? g.score : [g.score[1], g.score[0]]); return h('tr', { class: i === c.day ? 'me' : '' }, h('td', {}, d.label), h('td', {}, t ? teamName(c, t) : d.kind === 'cup' && i >= c.day && !d.games.length ? 'To be drawn' : 'No match'), h('td', { class: 'n' }, s ? `${s[0] > s[1] ? 'Won' : 'Lost'} ${s[0]}-${s[1]}` : '')); }))))];
 }
 
-let eTeam = -1;
-function clubPage(): Kid {
-  const t = c.teams[eTeam < 0 ? c.me : eTeam], field = (label: string, el: any) => h('label', { class: 'field' }, label, el);
-  const text = (v: string, max: number, fn: (v: string) => void, label?: string) => h('input', { value: v, maxlength: max, 'aria-label': label, onchange: (e: any) => act(() => { if (e.target.value.trim()) fn(e.target.value.trim()); }) });
-  return [head('Club', 'Rename any team or player in your own career, and keep a copy of your save.'),
-    h('div', { class: 'two' }, h('section', { class: 'card' }, h('h2', {}, 'Edit names'), field('Team', choose([...c.teams].sort((a, b) => a.div - b.div).map((x) => [String(x.id), `${x.name}, ${C.TIERS[x.div]}`]), String(t.id), (v) => { eTeam = +v; show(); }, 'Team to edit')),
-      field('Name', text(t.name, 22, (v) => { t.name = v; })), field('Tag', text(t.tag, 4, (v) => { t.tag = v.toUpperCase(); })), field('Colour', h('input', { type: 'color', value: t.color, onchange: (e: any) => act(() => { t.color = e.target.value; }) })),
-      h('h2', {}, 'Players'), C.squad(c, t).map((p) => h('div', { class: 'row', style: 'margin-bottom:6px' }, text(p.nick, 14, (v) => { p.nick = v; }, 'Nickname'), text(p.name, 30, (v) => { p.name = v; }, 'Full name')))),
-      h('div', {}, h('section', { class: 'card' }, h('h2', {}, 'Record'), h('p', {}, `${C.mine(c).titles} league titles, ${C.mine(c).cups} cups, ${money(C.mine(c).fans)} fans.`)),
-        accountCard(() => void leave()), h('section', { class: 'card' }, h('h2', {}, 'Save file'), h('p', { class: 'soft' }, 'A copy of your career on your own computer. You do not need it to play.'), h('br'), h('div', { class: 'row' }, btn('Export', () => { const u = URL.createObjectURL(new Blob([JSON.stringify(c)], { type: 'application/json' })); h('a', { href: u, download: `management-strike-season-${c.season}.json` }).click(); setTimeout(() => URL.revokeObjectURL(u), 1000); }), importer(), btn('Main menu', () => gate(c))))))];
-}
+function settingsPage(): Kid { return [head('Settings', 'Your account.'), h('div', { class: 'settings' }, accountCard(() => void leave()))]; }
 
 // --- Match day --------------------------------------------------------------------
 function prematch() {

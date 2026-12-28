@@ -7,12 +7,12 @@ export const STAT_INFO: Record<Stat, [name: string, what: string]> = {
   strategy: ['Strategy', 'Reads the round, rotates sooner, and reloads out of sight'], teamplay: ['Team play', 'Trades kills beside teammates and acts on callouts'],
   nerve: ['Nerve', 'Stays calm under fire and when outnumbered'], utility: ['Utility', 'Quality of smokes and flashes'],
 };
-export const ROLES = ['Entry', 'Marksman', 'Support', 'Lurker', 'Captain'] as const;
+export const ROLES = ['Entry', 'AWP', 'Support', 'Lurker', 'Captain'] as const;
 export type Role = (typeof ROLES)[number];
 
 export interface Player {
   id: number; nick: string; name: string; country: string; age: number; role: Role;
-  stats: Record<Stat, number>; potential: number; energy: number; focus: Stat;
+  stats: Record<Stat, number>; potential: number; focus: Stat;
   kills: number; deaths: number; matches: number;
 }
 export const overall = ({ stats: s }: Player) =>

@@ -2,7 +2,7 @@
 import { ARENAS } from '../src/engine/maps.ts';
 import { PRESETS, ROLES, STATS, rngFrom, type Player, type Stat } from '../src/engine/types.ts';
 import { Match, type Side } from '../src/engine/match.ts';
-const five = (): Player[] => ROLES.map((role, id) => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 90, energy: 100, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, 60])) as Record<Stat, number> }));
+const five = (): Player[] => ROLES.map((role, id) => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 90, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, 60])) as Record<Stat, number> }));
 for (const a of ARENAS.filter((x) => !process.argv[2] || x.id === process.argv[2])) {
   const atk = PRESETS.filter((t) => t.map === a.id && t.side === 'atk' && !t.eco), def = PRESETS.filter((t) => t.map === a.id && t.side === 'def' && !t.eco), started = Date.now();
   let W = 0, N = 0;

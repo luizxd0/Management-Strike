@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COUNTRIES, NATIONAL, TIERS, SQUAD_MIN, acceptOffer, asking, bestFive, blocked, nation, ready, swap, buildMatch, draftMap, finishDay, mine, myGame, newCareer, parseSave, release, setHold, sign, squad, strength, table, tacticsFor, today, type Career } from '../src/engine/career.ts';
+import { COUNTRIES, NATIONAL, ROOKIE, TIERS, SQUAD_MIN, acceptOffer, asking, bestFive, blocked, nation, swap, buildMatch, draftMap, finishDay, forgetAll, mine, myGame, newCareer, parseSave, release, rookies, setHold, sign, squad, strength, table, tacticsFor, today, type Career } from '../src/engine/career.ts';
 import { pool } from '../src/engine/maps.ts';
-import { PRESETS, overall } from '../src/engine/types.ts';
+import { PRESETS, ROLES, overall } from '../src/engine/types.ts';
+import { entry, playersByRank, teamsByRank } from '../src/engine/ranking.ts';
 
 function healthy(c: Career) {
   const all = [...c.teams.flatMap((t) => t.ids), ...c.free];
@@ -63,6 +64,21 @@ test('transfers move the player and the money', () => {
   assert.ok(acceptOffer(c, c.offers[0])); assert.equal(me.money, 1e6 - fee + 500); healthy(c);
   assert.equal(release(c, me.ids[0]), false, 'cannot go below five');
 });
+test('a new squad is the five you made up, all 15, and nobody shares a nickname with them', () => {
+  const five = rookies(4).map((q, i) => ({ ...q, nick: i ? q.nick : 'Lulu', name: `Player ${i}`, country: 'BRA' })), taken = squad(newCareer('Test', 'TST', '#1f5fa8', 8), newCareer('Test', 'TST', '#1f5fa8', 8).teams[0])[0].nick; five[1].nick = taken.toUpperCase();
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 8, five), us = squad(c, mine(c)); healthy(c); assert.deepEqual(us.map(({ nick, name, country }) => ({ nick, name, country })), five); assert.deepEqual(us.map((p) => p.role), [...ROLES]); assert.ok(us.every((p) => p.age === ROOKIE && ROOKIE === 15 && p.potential > overall(p) + 5)); assert.equal(nation(c, mine(c)), 'BRA');
+  assert.equal(Object.values(c.players).filter((p) => p.nick.toLowerCase() === taken).length, 1); assert.ok(squad(newCareer('Test', 'TST', '#1f5fa8', 9), mine(c)).every((p) => p.age === 15), 'also when the names are drawn');
+  const levels = [1, 2, 3, 4, 5, 6].map((s) => { const x = newCareer('Test', 'TST', '#1f5fa8', s); return strength(x, mine(x)); }); assert.ok(Math.max(...levels) - Math.min(...levels) < 6, 'everyone starts about as strong: ' + levels.map(Math.round));
+});
+test('the ranking puts higher tiers first, then wins, and finds the best players', () => {
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 3), l = () => c.teams.map((t) => entry(c, t)), t = teamsByRank(l()); assert.deepEqual(t.map((e) => e.team.tier), t.map((_, i) => Math.floor(i / 8)));
+  mine(c).won = 3; assert.equal(teamsByRank(l())[40].team.id, c.me); const [a, b] = squad(c, mine(c)); Object.assign(a, { kills: 30, deaths: 10, matches: 3 }); Object.assign(b, { kills: 20, deaths: 1, matches: 2 });
+  assert.equal(playersByRank(l(), 'kills')[0].p.id, a.id); assert.equal(playersByRank(l(), 'ratio')[0].p.id, a.id, 'two matches are too few'); const o = playersByRank(l(), 'overall').map((v) => v.p.overall); assert.equal(o.length, 240); assert.ok(o.every((v, i) => !i || v <= o[i - 1]));
+});
+test('all plan statistics can be reset, and the plans stay', () => {
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 3); c.tactics.push({ ...structuredClone(tacticsFor(c, 'inferno', 'atk')[0]), id: 'own:1', own: true }); const m = buildMatch(c, 'inferno'); m.skip(true); finishDay(c, m); assert.ok(Object.keys(c.stats).length && Object.keys(c.form).length);
+  forgetAll(c); const kept = parseSave(JSON.stringify(c)); assert.deepEqual([kept.stats, kept.form, kept.trials], [{}, {}, {}]); assert.equal(kept.tactics.length, 1); assert.equal(squad(kept, mine(kept))[0].matches, 1, 'player records stay');
+});
 test('damaged saves are rejected', () => { assert.throws(() => parseSave('{"v":1}')); assert.throws(() => parseSave('nope')); });
 test('a team counts as from a country once three starters share it', () => {
   const c = newCareer('Test Five', 'TST', '#1f5fa8', 5), me = mine(c), five = squad(c, me); assert.equal(NATIONAL, 3);
@@ -88,7 +104,6 @@ test('best five fields the strongest, and those already playing keep their numbe
   const id = c.free.find((i) => !blocked(c, i))!; assert.ok(sign(c, id)); for (const k of Object.keys(c.players[id].stats)) (c.players[id].stats as any)[k] = 55;
   const weak = me.ids[2]; for (const k of Object.keys(c.players[weak].stats)) (c.players[weak].stats as any)[k] = 30; const before = [...me.ids];
   assert.ok(bestFive(c)); assert.deepEqual(me.ids, [before[0], before[1], id, before[3], before[4], weak]); assert.equal(bestFive(c), false);
-  c.players[id].energy = 20; assert.ok(ready(c.players[id]) < overall(c.players[id]));
 });
 test('saves from before a map was added, or after one was removed, still play', () => {
   const c = newCareer('Test Five', 'TST', '#1f5fa8', 4), old = JSON.parse(JSON.stringify(c)); delete old.plan.train; for (const t of old.teams) { delete t.maps.train; t.maps.gone = 60; }
