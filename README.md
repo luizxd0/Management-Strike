@@ -7,16 +7,16 @@ Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke and 
 ## What is in it
 
 - **Your squad:** a new manager names a squad and its first six players, and picks their countries. No two players share a nickname or a full name.
-- **Matches between managers:** play anyone's squad at any time, also when they are offline. The game server plays the match with the tactics both have saved, both can watch it, and it moves ratings, money and training. A few matches a day count.
+- **Matches between managers:** play anyone's squad at any time, also when they are offline. The game server plays the match with the tactics both have saved, both can watch it, and it moves ratings, money and training.
 - **Market:** managers sell players to each other, and once a week each can bring in a new one.
-- **Practice:** a league of 47 computer teams in six tiers, with a cup. It has a rating of its own and brings no money and no training.
+- **Practice:** a league of 47 computer teams in six tiers, with a cup. Players learn there too, but only for practice. It has a rating of its own, brings no money, and can be started over at any time.
 - **Live matches:** a 2D simulation seen from above, with line of sight, sound, recoil, reloading, dropped weapons, smokes, flashes, fire and a bomb.
 - **Economy:** weapon prices, kill rewards, loss bonuses, armour and defuse kits.
-- **Tactics editor:** draw routes, holding spots and grenades for the Terrorist and Counter-Terrorist sides and for eco rounds, then test them live.
+- **Tactics editor:** draw routes, holding spots, grenades, and what happens after the plant, for the Terrorist and Counter-Terrorist sides and for eco rounds, then test them live.
 - **Auto tactics:** picks a plan every round from your results, and from what it has seen of the opponent.
 - **Four built-in maps**, each measured to be fair to both sides, and a **map editor** to build your own: up to three floors joined by stairs, high ground with ramps and ways underneath it, walls that players can walk under, boxes that players jump onto to get up, edges they can jump down from, windows they can climb through, materials for floors and walls, doors and windows, about 40 objects of any size, and a picture to trace. Closed doors stay shut until a player pushes them open. It can also check whether a map is fair.
 - **Accounts.** Admins can make others admin, give a new password to someone who forgot theirs, and block players.
-- **Published maps:** players publish the maps they build, and an admin accepts or rejects each one. Accepted maps are played in everyone's matches, either with their maker's name on them or as official maps, which look just like the built-in ones. All others stay with their maker, for training. Admins also switch maps on and off.
+- **Published maps:** players publish the maps they build, and an admin accepts or rejects each one. Accepted maps are played in everyone's matches, either with their maker's name on them or as official maps, which look just like the built-in ones. All others stay with their maker, for training. Admins also switch maps on and off, and can edit or delete the official ones. A deleted map can be brought back. Dragging the maps on the Maps page changes their order for everyone.
 - **Ranking:** the best squads and players of all managers, and of your practice league.
 - **Statistics:** numbers for every plan, practice runs, and a full report after each match.
 

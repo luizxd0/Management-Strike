@@ -1,6 +1,6 @@
 // Your side of the game: tactics and maps, and the practice league against computer teams. Squads, money and matches between managers are kept by the game server.
-import { ARENA, ARENAS, isArenaDef, pool, problems, snap, type ArenaDef, type Lane, type Pt } from './maps.ts';
-import { mark, same, type Shared, type SharedMap } from './share.ts';
+import { ARENA, ARENAS, arrange, isArenaDef, pool, problems, snap, type ArenaDef, type Lane, type Pt } from './maps.ts';
+import { bare, mark, same, type Shared, type SharedMap } from './share.ts';
 import { PRESETS, ROLES, STATS, overall, posts, rngFrom, useMaps, type Player, type Rng, type Spots, type Stat, type Tactic } from './types.ts';
 import { AUTO, autoPick, lean, learn, rating, scout, type Form, type Notes } from './auto.ts';
 import { changed, empty, tally, valid, type PlanStats } from './stats.ts';
@@ -14,9 +14,10 @@ export interface Fixture { a: number; b: number; score?: [number, number]; map?:
 export interface Day { kind: 'league' | 'cup'; label: string; games: Fixture[]; done: boolean }
 export interface News { day: string; text: string }
 /** A map of your own. Once published, `key` proves it is yours, and `pub` is its number on the game server. */
-export type OwnMap = ArenaDef & { key?: string; pub?: number };
+export type OwnMap = ArenaDef & { key?: string; pub?: number; /** The mark of the published version it was last the same as. */ twin?: string };
 /** What you decide about a player when you create your squad. */
 export interface Rookie { nick: string; name: string; country: string }
+export interface Drill { gain: Partial<Record<Stat, number>>; kills: number; deaths: number; matches: number }
 export interface Career {
   /** Goes up when everyone starts afresh. Older careers cannot be opened any more. */
   v: 2; rng: { s: number }; season: number; day: number; days: Day[]; teams: Team[]; players: Record<number, Player>; me: number;
@@ -33,6 +34,8 @@ export interface Career {
   notes: Record<string, Notes>;
   /** Your rating against computer teams. */
   rating?: number;
+  /** What your players learned and did in the practice league, on top of what they really can. It never counts outside of it. */
+  drill?: { players: Record<number, Drill>; maps: Record<string, number> };
   /** Set once the computer teams have home countries. */
   homes?: boolean;
 }
@@ -111,6 +114,7 @@ function makePlayer(c: Career, r: Rng, level: number, role: Player['role'], from
 /** Puts the squad the game server keeps for you into your career. */
 export function join(c: Career, k: Club) {
   const me = mine(c); for (const i of me.ids) delete c.players[i]; for (const p of k.players) c.players[p.id] = p;
+  for (const i of Object.keys(c.drill?.players ?? {})) if (!k.players.some((p) => p.id === +i)) delete c.drill!.players[+i];
   Object.assign(me, { name: k.name, tag: k.tag, color: k.color, ids: k.players.map((p) => p.id), maps: { ...me.maps, ...k.know } }); if (pool().some((a) => a.id === k.practice)) c.practice = k.practice; tell(c, rngFrom({ s: c.rng.s ^ 0x1b873593 }));
 }
 
@@ -174,6 +178,12 @@ export const table = (c: Career, div: number) => c.teams.filter((t) => t.div ===
 export const mine = (c: Career) => c.teams[c.me];
 export const squad = (c: Career, t: Team) => t.ids.map((i) => c.players[i]);
 export const strength = (c: Career, t: Team) => squad(c, t).slice(0, 5).reduce((n, p) => n + overall(p), 0) / 5;
+/** Players as they are in the practice league: yours with what they learned there. */
+export const drilled = (c: Career, t: Team): Player[] => squad(c, t).map((p) => { if (t.id !== c.me) return p; const { gain = {}, kills = 0, deaths = 0, matches = 0 } = c.drill?.players[p.id] ?? {}; return { ...p, kills, deaths, matches, stats: Object.fromEntries(STATS.map((s) => [s, Math.min(97, p.stats[s] + (gain[s] ?? 0))])) as Record<Stat, number> }; });
+/** How strong a team is in the practice league. */
+export const fit = (c: Career, t: Team) => drilled(c, t).slice(0, 5).reduce((n, p) => n + overall(p), 0) / 5;
+/** How well a team knows a map in the practice league. */
+export const knows = (c: Career, t: Team, map: string) => Math.min(100, (t.maps[map] ?? 35) + (t.id === c.me ? c.drill?.maps[map] ?? 0 : 0));
 /** The country a team counts as from: the one at least three of its starting five share, or null for an international team. */
 export function nation(c: Career, t: Team): string | null {
   const n: Record<string, number> = {}; for (const p of squad(c, t).slice(0, 5)) n[p.country] = (n[p.country] ?? 0) + 1;
@@ -222,13 +232,13 @@ const findPlan = (id: string) => PRESETS.find((t) => t.id === id);
 /** You ban one map, the opponent bans your best of the rest, and one remaining map is drawn. */
 export function draftMap(c: Career, ban: string): { map: string; theirBan: string } {
   const g = myGame(c)!, them = foe(c, g), r = rngFrom(c.rng), left = pool().map((a) => a.id).filter((m) => m !== ban);
-  const theirBan = left.reduce((m, x) => (mine(c).maps[x] - them.maps[x] > mine(c).maps[m] - them.maps[m] ? x : m));
+  const theirBan = left.reduce((m, x) => (knows(c, mine(c), x) - them.maps[x] > knows(c, mine(c), m) - them.maps[m] ? x : m));
   return { map: pick(r, left.filter((m) => m !== theirBan)), theirBan };
 }
 /** Your team is always side 0. */
 export function buildMatch(c: Career, map: string): Match {
   const r = rngFrom(c.rng), me = mine(c), them = foe(c, myGame(c)!);
-  const side = (t: Team, own: boolean): Side => ({ name: t.name, tag: t.tag, color: t.color, players: squad(c, t).slice(0, 5), know: t.maps[map], buying: own ? c.buying : 'auto',
+  const side = (t: Team, own: boolean): Side => ({ name: t.name, tag: t.tag, color: t.color, players: drilled(c, t).slice(0, 5), know: knows(c, t, map), buying: own ? c.buying : 'auto',
     atk: own ? tactic(c, map, 'atk') : aiTactic(r, map, 'atk'), def: own ? tactic(c, map, 'def') : aiTactic(r, map, 'def') });
   const sides: [Side, Side] = [side(me, true), side(them, false)];
   let last: Tactic | null = null;
@@ -283,6 +293,10 @@ export function* rehearse(c: Career, t: Tactic, rounds: number): Generator<PlanS
 export function retry(c: Career, from: string, to: string) { const s = c.trials[from]; if (s?.n) c.trials[to] = { ...empty(), before: [s.n, s.w] }; }
 /** Starts a new count for a plan that changed. Auto trusts its old record half as much. */
 export function restart(c: Career, id: string) { const s = c.stats[id], f = c.form[id]; retry(c, id, id); if (s && s.before?.[0] !== s.n) { changed(s); if (f) { f.e /= 2; f.s /= 2; } } }
+/** Sets where one player holds after the plant, or lets them decide again. */
+export function setAfter(t: Tactic, slot: number, at: Pt | null) { const l = [0, 1, 2, 3, 4].map((i) => (i === slot ? at : t.after?.[i] ?? null)); if (l.some(Boolean)) t.after = l; else delete t.after; }
+/** Whether the team saves leftover grenades for whoever defuses. */
+export function setKeep(t: Tactic, on: boolean) { if (on) t.keep = Array(5).fill(true); else delete t.keep; }
 /** Changes the spots for holding A, the middle or B. Plans that use them start a new count. */
 export function setHold(c: Career, map: string, lane: Lane, spots: Pt[]) {
   const own = { ...c.holds[map] }; if (spots.length) own[lane] = spots; else delete own[lane];
@@ -314,13 +328,16 @@ export const official = new Set<string>();
 export const setShared = (s: Shared) => { shared = s; };
 /** Puts all maps into play and repairs anything that pointed at an old version. Matches use the built-in and the accepted maps. Your own maps are for training, except for one that was accepted just as it is. */
 export function syncMaps(c: Career) {
+  // When an admin changes an official map, the copy of whoever made it follows along with its tactics, unless they changed it themselves.
+  c.custom.forEach((m, i) => { const s = m.pub && shared.maps.find((q) => q.id === `pub:${m.pub}`); if (!s) return; const k = mark(m); if (k === s.mark) m.twin = k; else if (s.official && m.twin === k && isArenaDef(s) && !problems(s).length) c.custom[i] = { ...bare(s), id: m.id, custom: true, key: m.key, pub: m.pub, twin: s.mark }; });
   const own = c.custom.filter((m) => !problems(m).length), theirs = shared.maps.filter((s) => isArenaDef(s) && !problems(s).length), same = (s: SharedMap) => own.find((m) => `pub:${m.pub}` === s.id && mark(m) === s.mark), live = new Set(theirs.filter((s) => !shared.off.includes(s.id)).map((s) => same(s)?.id));
   official.clear(); for (const s of theirs) if (s.official) official.add(same(s)?.id ?? s.id);
-  useMaps([...theirs.filter((s) => !same(s)), ...own], [...shared.off, ...own.filter((m) => !live.has(m.id)).map((m) => m.id)]);
+  useMaps([...theirs.filter((s) => !same(s)), ...own], [...shared.off, ...own.filter((m) => !live.has(m.id)).map((m) => m.id)], (shared.built ?? []).filter((s) => isArenaDef(s) && !problems(s).length), shared.gone);
+  arrange((shared.order ?? []).map((id) => { const s = theirs.find((q) => q.id === id); return (s && same(s)?.id) ?? id; }));
   const r = rngFrom({ s: c.season * 31 + c.custom.length });
   for (const t of c.teams) for (const a of ARENAS) t.maps[a.id] ??= Math.round(20 + r() * 30);
   if (!pool().some((a) => a.id === c.practice)) c.practice = pool()[0].id;
-  for (const t of c.tactics) { const a = ARENA.get(t.map); if (a) { t.paths = t.paths.map((l) => l.map((q) => ({ ...snap(a, q), ...(q.w ? { w: q.w } : {}) }))); t.nades = t.nades.map((n) => ({ ...n, at: snap(a, n.at) })); } }
+  for (const t of c.tactics) { const a = ARENA.get(t.map); if (a) { t.paths = t.paths.map((l) => l.map((q) => ({ ...snap(a, q), ...(q.w ? { w: q.w } : {}) }))); t.nades = t.nades.map((n) => ({ ...n, at: snap(a, n.at) })); if (t.after) t.after = t.after.map((q) => q && snap(a, q)); } }
   for (const [id, own] of Object.entries(c.holds)) { const a = ARENA.get(id); if (a) for (const l of Object.keys(own) as Lane[]) own[l] = own[l]!.map((q) => snap(a, q)); }
 }
 export function saveMap(c: Career, d: OwnMap) {
@@ -343,6 +360,20 @@ export function deleteMap(c: Career, id: string) {
 export const level = (c: Career, t: Team) => Math.round(1000 + (strength(c, t) - LEVEL[LAST]) * 15);
 /** Your chance to win a practice match. */
 export const odds = (c: Career, t: Team) => chance(c.rating ?? 1000, level(c, t));
+/** Your players learn from a practice match just like from a real one, but only for the practice league. */
+function train(c: Career, r: Rng, m: Match) {
+  const d = (c.drill ??= { players: {}, maps: {} }), me = mine(c), map = m.arena.id;
+  for (const p of drilled(c, me)) {
+    const own = c.players[p.id], f = m.f.find((x) => x.team === 0 && x.p.id === p.id); if (f) p.stats.nerve = Math.min(97, p.stats.nerve + 0.15); learnFrom(r, p);
+    d.players[p.id] = { gain: Object.fromEntries(STATS.map((s) => [s, Math.max(0, p.stats[s] - own.stats[s])]).filter(([, n]) => n)), kills: p.kills + (f?.k ?? 0), deaths: p.deaths + (f?.d ?? 0), matches: p.matches + +!!f };
+  }
+  d.maps[map] = (d.maps[map] ?? 0) + 2; d.maps[c.practice] = (d.maps[c.practice] ?? 0) + 1.5;
+}
+/** Starts the practice league from scratch: a new season with new computer teams, and no records of any kind. Your squad, your maps and your tactics stay. */
+export function startOver(c: Career, seed: number) {
+  const was = mine(c), five = squad(c, was), f = newCareer(was.name, was.tag, was.color, seed), me = mine(f); for (const i of me.ids) delete f.players[i]; for (const p of five) f.players[p.id] = p; Object.assign(me, { ids: was.ids, maps: was.maps });
+  Object.assign(c, { rng: f.rng, season: 1, day: 0, days: f.days, teams: f.teams, players: f.players, me: f.me, news: f.news, notes: {}, homes: true, nextId: Math.max(c.nextId, f.nextId) }); delete c.rating; delete c.drill; forgetAll(c); tell(c, rngFrom({ s: c.rng.s ^ 0x1b873593 })); syncMaps(c);
+}
 export function finishDay(c: Career, m: Match | null) {
   const r = rngFrom(c.rng), d = today(c)!, g = myGame(c);
   if (g && !m) throw new Error('Today has a match to play first.');
@@ -356,7 +387,7 @@ export function finishDay(c: Career, m: Match | null) {
     const k = `${foe(c, g).id}:${m.arena.id}`; c.notes[k] = scout(c.notes[k], m, findPlan);
     const won = m.score[0] > m.score[1];
     say(c, `${d.label}: ${won ? 'beat' : 'lost to'} ${foe(c, g).name} ${m.score[0]}-${m.score[1]} on ${m.arena.name}.`);
-    // Practice changes nothing about your own players.
+    train(c, r, m);
     for (const f of m.f) if (f.team) { f.p.kills += f.k; f.p.deaths += f.d; f.p.matches++; }
     const us = c.rating ?? 1000, ai = level(c, foe(c, g)); c.rating = us + (won ? swing(us, ai) : -swing(ai, us));
   }
@@ -401,6 +432,9 @@ export function parseSave(text: string): Career {
   // Saves from before grenades and custom maps.
   c.custom = (Array.isArray(c.custom) ? c.custom : []).filter(isArenaDef);
   c.tactics = c.tactics.filter((t) => Array.isArray(t.paths) && t.paths.length === 5).map((t) => ({ ...t, nades: Array.isArray(t.nades) ? t.nades : [] }));
+  for (const t of c.tactics) if (t.after && !(Array.isArray(t.after) && t.after.length === 5 && t.after.every((q) => !q || (Number.isFinite(q.x) && Number.isFinite(q.y))))) delete t.after;
+  // Saving grenades used to be up to each player. Now it goes for the whole team.
+  for (const t of c.tactics) if (t.keep) setKeep(t, Array.isArray(t.keep) && t.keep.length === 5 && t.keep.some(Boolean));
   // Spots used to be placed in the map editor. They moved to Tactics.
   const spots = (o: any): Spots => Object.fromEntries((['A', 'M', 'B'] as const).map((l) => [l, (Array.isArray(o?.[l]) ? o[l] : []).filter((q: any) => Number.isFinite(q?.x) && Number.isFinite(q?.y)).slice(0, 4)]).filter(([, l]) => l.length));
   c.holds = Object.fromEntries((c.holds ? Object.entries(c.holds) : c.custom.map((m) => [m.id, m.holds] as const)).map(([id, o]) => [id, spots(o)]));
@@ -411,6 +445,7 @@ export function parseSave(text: string): Career {
   c.notes = Object.fromEntries(Object.entries(c.notes ?? {}).filter(([, n]) => Array.isArray(n) && n.length === 4 && n.every(Number.isFinite)));
   // Saves from before plan statistics start counting now.
   const good = (l: unknown) => Object.fromEntries(Object.entries(l ?? {}).filter(([, s]) => valid(s))); c.stats = good(c.stats); c.trials = good(c.trials);
+  if (c.drill && !(typeof c.drill.players === 'object' && c.drill.players && typeof c.drill.maps === 'object' && c.drill.maps)) delete c.drill;
   if (!c.homes) settle(c);
   if (c.teams.length < TIERS.length * 8) grow(c);
   // There used to be free agents, and players had an age and could share a name.

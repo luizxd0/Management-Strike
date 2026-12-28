@@ -4,6 +4,7 @@ import { COVER, FLOOR, HIGH, RAMPS, SIZE, SLANT, STAIRS, THEMES, WALL, build, ed
 import { FLOORS, PROP, PROPS, WALLS, doorway, leaves, limits, onProp, type Prop, type PropGroup, type PropKind } from './engine/props.ts';
 import { useMaps } from './engine/types.ts';
 import * as C from './engine/career.ts';
+import * as S from './community.ts';
 import { FONT, PX, canvas as sheet, round } from './art.ts';
 import { THEME_NAME, forgetMap, paintMap, palette, rooms, swatch } from './mapart.ts';
 import { PAINTS, WOOD, drawProp, layer } from './propart.ts';
@@ -24,7 +25,7 @@ const THIS: Record<string, [name: string, how: string]> = {
   slant: ['Slanted corner', 'Click or drag over cells where a wall should run at an angle.'], tag: ['Name', 'Click to write the name of a place on the map.'],
   atk: ['Terrorist spawn', 'Click where the Terrorists start.'], def: ['Counter-Terrorist spawn', 'Click where the Counter-Terrorists start.'], A: ['Bomb site A', 'Drag a box where the bomb can be planted.'], B: ['Bomb site B', 'Drag a box where the bomb can be planted.'],
 };
-let d: Draft | null = null, tool: Tool = 'floor:.', tab: Tab = 'Floors', z: 0 | 1 | 2 = 0, size = 3, box = true, sel: Sel = null, hist = new History(), dirty = false, verdict = '', run = 0;
+let d: Draft | null = null, tool: Tool = 'floor:.', tab: Tab = 'Floors', z: 0 | 1 | 2 = 0, size = 3, box = true, sel: Sel = null, hist = new History(), dirty = false, verdict = '', run = 0, saving = false;
 /** Picked up from the map with the right button: the floor on raised ground, and the text of a name. */
 let coat: string | null = null, word = 'Name', /** Where the pointer was when that happened. */ hover: Pt | null = null;
 /** The painted map, kept until something changes. */
@@ -49,8 +50,12 @@ const plain = (a: ArenaDef): ArenaDef => {
 };
 
 export const editing = () => !!d;
+/** The built-in or official map that is being changed for everyone, and the version it was when it was opened. */
+let live: { id: number | string; mark: string } | null = null;
 /** Opens a map in the editor. A fresh one still has to be saved. */
-export const edit = (a: ArenaDef, fresh = false) => { open(a); dirty = fresh; };
+export const edit = (a: ArenaDef, fresh = false) => { open(a); dirty = fresh; live = null; };
+/** Opens a built-in or official map itself. Only for admins. */
+export const editLive = (a: ArenaDef, id: number | string) => { const { key: _k, pub: _p, twin: _t, by: _b, mark: _m, official: _o, ...d } = a as any; edit({ ...d, ...(!a.custom && { tuned: true }) }); live = { id, mark: S.mark(a) }; };
 export const editorPage = (x: Ctx): Kid => editor(x, d!);
 
 /** A small picture of an object, drawn once. */
@@ -291,6 +296,10 @@ function editor(x: Ctx, m: Draft): Kid {
   // --- Leaving, saving, checking ---
   const leave = () => { if (dirty && !confirm('Leave without saving this map?')) return; d = null; run++; x.show(); };
   const save = () => { const p = plain(m), done = bad.length ? p : layout(p); C.saveMap(x.c, done); forgetMap(m.id); x.save(); dirty = false; toast(bad.length ? 'Saved as a draft. You can train on it once it is ready.' : 'Map saved.'); x.show(); };
+  const saveLive = async () => {
+    if (bad.length) return toast(`Not ready yet: ${bad[0]}`); const to = live!, was = d, done = layout(plain(m)); saving = true; show();
+    try { to.mark = (await S.change(to.id, done, to.mark)).mark; if (d === was) dirty = false; await S.refresh(x.c); forgetMap(m.id); x.save(); toast('Saved. Every player has the new version.'); } catch (e) { toast((e as Error).message); } finally { saving = false; if (document.querySelector('.mapedit')) x.show(); }
+  };
   const check = async () => {
     const id = ++run, say = (t: string) => { verdict = t; const el = document.querySelector('.verdict'); if (el) el.textContent = t; }, test = { ...layout(plain(m)), id: 'map:check', custom: true };
     let r = { atk: 0, rounds: 0 };
@@ -328,7 +337,7 @@ function editor(x: Ctx, m: Draft): Kid {
     : tag ? h('section', { class: 'card sel' }, h('h3', {}, 'Name on the map'), h('input', { class: 'tagname', value: lined, maxlength: 40, 'aria-label': 'Name on the map', onchange: (e: any) => { const v = e.target.value.split('/').map((s: string) => s.trim()).filter(Boolean).join('|').slice(0, 40), i = sel!.i; if (v) change(() => { m.labels[i][0] = v; }); } }), h('small', { class: 'soft' }, 'A slash starts a new line.'), h('div', { class: 'row' }, btn('Delete', () => undoable.remove()))) : null;
 
   const now = inHand(); // before the shelf, which takes the pictures over
-  return h('div', { class: 'mapedit' }, head(m.name, dirty ? 'Unsaved changes.' : 'Saved.', btn('Back to maps', leave), btn('Undo', () => undoable.undo(), { disabled: !hist.canUndo }), btn('Redo', () => undoable.redo(), { disabled: !hist.canRedo }), btn('Save map', save, { class: 'go' })),
+  return h('div', { class: 'mapedit' }, head(m.name, `${live ? 'This is an official map. Saving changes it for every player. ' : ''}${dirty ? 'Unsaved changes.' : live ? '' : 'Saved.'}`, btn('Back to maps', leave), btn('Undo', () => undoable.undo(), { disabled: !hist.canUndo }), btn('Redo', () => undoable.redo(), { disabled: !hist.canRedo }), live ? btn(saving ? 'Saving' : 'Save for everyone', () => void saveLive(), { class: 'go', disabled: saving }) : btn('Save map', save, { class: 'go' })),
     h('div', { class: 'bench' },
       h('aside', { class: 'card kit' }, now, h('div', { class: 'tabs' }, TABS.map((t) => btn(t, () => { tab = t; show(); }, { 'aria-pressed': t === tab }))), h('div', { class: 'shelf', 'data-tab': tab }, PICKS[tab]())),
       h('div', { class: 'table2' }, h('div', { class: 'row tools2' }, h('div', { class: 'seg' }, ([['Upper', 2, 'Work on the floor above the ground'], ['Ground', 0, 'Work on the ground'], ['Under', 1, 'Work on the floor below the ground']] as const).map(([n, i, title]) => btn(n, () => { z = i; if ((ONLY[tool] ?? z) !== z) tool = 'select'; sel = null; show(); }, { 'aria-pressed': z === i, title }))),

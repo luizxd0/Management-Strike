@@ -117,15 +117,19 @@ const snaps = new Map<string, Pt>(), fields = new Map<string, Float32Array>();
 /** The next cell along the way for each distance field, filled in as it is needed. */
 const steps = new WeakMap<Float32Array, Int16Array>();
 let lastArena: Arena | null = null, byCell: (Float32Array | undefined)[] = [];
-export const ARENAS: Arena[] = [dust2, inferno, nuke, train].map(d => build(d as ArenaDef));
+/** The built-in maps as they came with the game. Admins can change them, take them out, and bring them back. */
+export const BUILT: readonly Arena[] = [dust2, inferno, nuke, train].map(d => build(d as ArenaDef));
+export const ARENAS: Arena[] = [...BUILT];
 export const ARENA = new Map(ARENAS.map((a) => [a.id, a]));
 /** Maps that can be trained on, but are not played in matches. */
 export const TRAINING = new Set<string>();
 /** The maps matches are played on. Each team bans one, so there are never fewer than three. */
-export const pool = (): Arena[] => { const l = ARENAS.filter((a) => !TRAINING.has(a.id)); return l.length > 2 ? l : ARENAS.filter((a) => !a.custom); };
-/** Replaces the player-made maps. */
-export function setCustom(defs: ArenaDef[]) {
-  const kept = ARENAS.filter((a) => !a.custom);
+export const pool = (): Arena[] => { const l = ARENAS.filter((a) => !TRAINING.has(a.id)); return l.length > 2 ? l : [...BUILT]; };
+/** Lists the maps in this order everywhere. Any others come after them. */
+export function arrange(ids: string[]) { const at = (a: Arena) => { const i = ids.indexOf(a.id); return i < 0 ? ids.length : i; }; ARENAS.sort((a, b) => at(a) - at(b)); }
+/** Replaces the player-made maps. `changed` holds new versions of built-in maps, and `gone` the ones that were deleted. */
+export function setCustom(defs: ArenaDef[], changed: ArenaDef[] = [], gone: string[] = []) {
+  const kept = BUILT.filter((a) => !gone.includes(a.id)).map((a) => { const d = changed.find((m) => m.id === a.id); return d ? build({ ...d, custom: undefined }) : a; });
   ARENAS.length = 0; ARENAS.push(...kept, ...defs.map((d) => build({ ...d, custom: true })));
   ARENA.clear(); for (const a of ARENAS) ARENA.set(a.id, a);
   fields.clear(); snaps.clear();

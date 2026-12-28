@@ -3,15 +3,23 @@
 import { atan2, cos, exp, hypot, sin } from './exact.ts';
 import { ARENA, clear, dist, flat, free, heading, inSite, isOpen, joined, joins, jump, onStairs, setDoor, siteCentre, slide, snap, walkDist, withDoors, type Arena, type Pt, type Site } from './maps.ts';
 import { BACKSTAB, BLAST, DEFUSE, FIRE, FUSE, GUNS, HEAR, HELMET, KEVLAR, KIT, NADE_INFO, NADES_MAX, PAY, PLANT, WALK, nadeCost, type Gun, type GunId } from './gear.ts';
-import type { Nade, Player, Rng, Tactic } from './types.ts';
+import { isLate, waits, type Later, type Nade, type Player, type Rng, type Tactic, type Throw } from './types.ts';
 
 export const DT = 0.1;
 export { DEFUSE, GUNS, HEAR, NADE_INFO, PLANT, type Gun, type GunId } from './gear.ts';
 const ROUND = 80, SPEED = 4.9, GO = { fast: 0, normal: 24, slow: 42 };
 const STOCK = { atk: { pistol: GUNS.glock, better: GUNS.tec9, smg: GUNS.mac10, light: GUNS.galil }, def: { pistol: GUNS.usp, better: GUNS.fiveseven, smg: GUNS.mp9, light: GUNS.famas } };
 export const REACH = 21, SMOKE_R = 2.6, FIRE_R = FIRE.atk.r, FLASH_R = 13;
+/** Who is trusted most with a grenade for after the plant. The one who goes in first comes last. */
+const CARRY: Player['role'][] = ['Support', 'Captain', 'Lurker', 'AWP', 'Entry'];
 const BAG: Record<Player['role'], Nade[]> = { Entry: ['flash', 'he', 'flash', 'molotov'], AWP: ['flash', 'smoke'], Support: ['smoke', 'flash', 'flash', 'he'], Lurker: ['smoke', 'flash', 'he'], Captain: ['smoke', 'molotov', 'flash', 'he'] };
 
+/** Where a Terrorist holds once the bomb is down: the spot picked in the plan, or else one with a view of the bomb. That is one of the usual ones, or a few steps off it. */
+export function guard(a: Arena, t: Tactic, slot: number, bomb: Pt): Pt {
+  const own = t.after?.[slot]; if (own) return snap(a, own);
+  const spin = slot * 1.257, near = [4.5, 3.2, 2].map((d) => snap(a, { x: bomb.x + cos(spin) * d, y: bomb.y + sin(spin) * d, z: bomb.z }));
+  return [...a.holds[t.site].slice(slot, slot < 3 ? slot + 1 : slot), ...near].map((q) => snap(a, q)).find((q) => clear(a, q, bomb) && !t.after?.some((k) => k && dist(k, q) < 1)) ?? snap(a, bomb);
+}
 /** How a team spends: `auto` follows the usual economy rules, `save` buys nothing, `force` spends everything. */
 export type Buying = 'auto' | 'save' | 'force';
 export interface Side { name: string; tag: string; color: string; players: Player[]; know: number; atk: Tactic; def: Tactic; buying: Buying; /** Plans to switch to when saving. */ eco?: { atk: Tactic; def: Tactic }; /** Why Auto chose each plan, by plan id. */ why?: Record<string, string> }
@@ -56,6 +64,10 @@ export class Match {
   t = 0; clock = 0; phase: 'live' | 'set' | 'end' = 'live'; endT = 0; winner: 0 | 1 | null = null; message = '';
   charge: Charge = { state: 'held', x: 0, y: 0, z: 0, by: null, t: 0, work: 0 };
   shots: Shot[] = []; kills: Kill[] = []; smokes: (Pt & { until: number; t: number })[] = []; fires: (Pt & { until: number; t: number; by: Fighter; r: number })[] = []; air: Flying[] = []; blasts: Blast[] = []; lastThrow: [number, number] = [-9, -9];
+  /** What each team threw where, and until when more of it there is a waste. */
+  private aims: { team: 0 | 1; kind: Nade; at: Pt; until: number }[] = [];
+  /** When the attackers last had a look at each spot where defenders hold the site. */
+  private swept: number[] = []; private sweptAt = -9;
   seen: [Map<Fighter, Pt & { t: number }>, Map<Fighter, Pt & { t: number }>] = [new Map(), new Map()];
   /** What each team has heard but not seen: the place is only roughly right. */
   heard: [Map<Fighter, Pt & { t: number }>, Map<Fighter, Pt & { t: number }>] = [new Map(), new Map()];
@@ -97,7 +109,7 @@ export class Match {
     }
     this.buy(0); this.buy(1);
     this.t = 0; this.clock = ROUND; this.phase = 'live'; this.winner = null; this.message = ''; this.go = false;
-    this.shots = []; this.smokes = []; this.fires = []; this.air = []; this.blasts = []; this.lastThrow = [-9, -9]; this.seen = [new Map(), new Map()]; this.heard = [new Map(), new Map()]; this.noises = [];
+    this.shots = []; this.smokes = []; this.fires = []; this.air = []; this.blasts = []; this.lastThrow = [-9, -9]; this.aims = []; this.swept = []; this.sweptAt = -9; this.seen = [new Map(), new Map()]; this.heard = [new Map(), new Map()]; this.noises = [];
     this.charge = { state: 'held', x: 0, y: 0, z: 0, by: this.f.find((f) => f.team === atk && f.slot === 2)!, t: 0, work: 0 };
   }
 
@@ -115,7 +127,8 @@ export class Match {
     if (poor && own.eco) own[side] = own.eco[side];
     // On a save, only spend what still leaves a full buy next round after another loss.
     const spare = (f: Fighter) => buying === 'save' ? 0 : save ? Math.max(0, f.money + loss - this.rifle(f).cost - KEVLAR - HELMET - (side === 'def' ? KIT : 200)) : f.money;
-    for (const f of five) this.shop(f, side, spare(f), pistols, ahead);
+    const extra = side === 'atk' && own.atk.nades.some(isLate) ? this.carriers(five, own.atk) : [];
+    for (const [i, f] of five.entries()) this.shop(f, side, spare(f), pistols, ahead, extra[i] ?? []);
     // Players with money to spare buy a rifle for a teammate who has none.
     if (!save && !pistols && !ahead) for (const f of five) if (!f.main) {
       const g = this.rifle(f), giver = five.filter((x) => x !== f && x.main && x.money >= g.cost).sort((x, y) => y.money - x.money)[0];
@@ -127,7 +140,16 @@ export class Match {
     this.economy[team] = { kind: pistols ? 'Pistol round' : poor ? (value >= 9000 ? 'Half buy' : 'Eco') : value >= 19000 ? 'Full buy' : value >= 9000 ? 'Force buy' : 'Light buy', value, loss };
   }
 
-  private shop(f: Fighter, side: 'atk' | 'def', budget: number, pistols: boolean, ahead: boolean) {
+  /** Shares out what the team wants to throw after the plant: to players who will be close enough, and as evenly as possible. */
+  private carriers(five: Fighter[], tac: Tactic): Nade[][] {
+    const mid = siteCentre(this.arena, tac.site), at = five.map((f) => guard(this.arena, tac, f.slot, mid)), bag = five.map((f) => tac.nades.filter((n) => n.slot === f.slot && !isLate(n)).map((n) => n.kind)), out: Nade[][] = five.map(() => []);
+    for (const n of tac.nades.filter(isLate).sort((p, q) => waits(p.when as Later) - waits(q.when as Later))) {
+      const score = (i: number) => (dist(at[i], n.at) <= REACH ? 0 : 100) + bag[i].length * 10 + CARRY.indexOf(five[i].p.role), can = five.map((_, i) => i).filter((i) => bag[i].length < NADES_MAX && bag[i].filter((k) => k === n.kind).length < NADE_INFO[n.kind].max);
+      if (!can.length) continue; const i = can.reduce((p, q) => (score(q) < score(p) ? q : p)); bag[i].push(n.kind); out[i].push(n.kind);
+    }
+    return out;
+  }
+  private shop(f: Fighter, side: 'atk' | 'def', budget: number, pistols: boolean, ahead: boolean, extra: Nade[]) {
     const stock = STOCK[side], role = f.p.role;
     const pay = (item: string, cost: number) => { if (cost > budget || cost > f.money) return false; budget -= cost; f.money -= cost; f.bought.push({ item, cost }); return true; };
     const primary = (g: Gun, keep: number) => budget >= g.cost + keep && (f.main?.gun.cost ?? 0) < g.cost && pay(g.name, g.cost) && ((f.main = full(g)), true);
@@ -135,7 +157,7 @@ export class Match {
     const vest = () => { if (f.armor < 60 && pay('Kevlar', KEVLAR)) f.armor = 100; };
     const helmet = () => { if (f.armor && !f.helmet && pay('Helmet', HELMET)) f.helmet = true; };
     const kit = () => { if (side === 'def' && !f.kit && pay('Defuse kit', KIT)) f.kit = true; };
-    const plan = this.sides[f.team][side].nades.filter((n) => n.slot === f.slot).map((n) => n.kind);
+    const plan = this.sides[f.team][side].nades.filter((n) => n.slot === f.slot && !isLate(n)).map((n) => n.kind).concat(extra);
     const nade = (k: Nade) => f.nades.length < NADES_MAX && f.nades.filter((x) => x === k).length < NADE_INFO[k].max && pay(k === 'molotov' && side === 'def' ? 'Incendiary' : NADE_INFO[k].name, nadeCost(k, side)) && (f.nades.push(k), true);
     const wants = (list: Nade[]) => { for (const k of new Set(list)) while (f.nades.filter((x) => x === k).length < list.filter((x) => x === k).length && nade(k)); };
     if (pistols) {
@@ -160,14 +182,14 @@ export class Match {
   /** Buys again with the current money, for practice rounds. */
   restock() { this.buy(0, true); this.buy(1, true); }
 
-  private sees(f: Fighter, e: Fighter): boolean {
+  private sees(f: Fighter, e: Pt): boolean {
     if (f.blind > this.t) return false;
     const d = dist(f, e);
     let turn = Math.abs(atan2(e.y - f.y, e.x - f.x) - f.ang) % (Math.PI * 2);
     if (turn > Math.PI) turn = Math.PI * 2 - turn;
     if (turn > 1 && d > 3) return false;
     for (const s of this.smokes) {
-      if ((s.z ?? 0) !== f.z && (s.z ?? 0) !== e.z) continue;
+      if ((s.z ?? 0) !== f.z && (s.z ?? 0) !== (e.z ?? 0)) continue;
       const k = Math.max(0, Math.min(1, ((s.x - f.x) * (e.x - f.x) + (s.y - f.y) * (e.y - f.y)) / (d * d || 1)));
       if (d > 2 && hypot(f.x + (e.x - f.x) * k - s.x, f.y + (e.y - f.y) * k - s.y) < SMOKE_R) return false;
     }
@@ -511,6 +533,18 @@ export class Match {
     return near && walkDist(this.arena, f, snap(this.arena, near)) < 9 ? { at: snap(this.arena, near), watch: this.lastCall(f) } : null;
   }
 
+  /** The next step of someone's route, or nothing once they are through with it. */
+  private route(f: Fighter, path: Pt[], mid: Pt): { at: Pt; watch?: Pt } | null {
+    if (f.leg >= path.length) return null;
+    const next = path[f.leg];
+    if (dist(f, next) < 1.2) {
+      if (next.w && !f.wait) f.wait = this.t + next.w;
+      if (this.t < f.wait) return { at: next, watch: heading(this.arena, f, mid) };
+      f.leg++; f.wait = 0;
+    }
+    return f.leg < path.length ? { at: path[f.leg], watch: mid } : null;
+  }
+
   private attack(f: Fighter): { at: Pt; watch?: Pt } | null {
     const a = this.arena, c = this.charge, tac = this.sides[f.team].atk, site = tac.site, mid = siteCentre(a, site);
     if (c.state === 'set') {
@@ -524,28 +558,20 @@ export class Match {
         const way = smoky ? null : this.nearest(f, (q) => clear(a, q, by), 24);
         return { at: way?.at(-1) ?? snap(a, by), watch: by };
       }
-      if (!f.post) {
-        // Guard from a spot with a view of the bomb: the usual ones if they have it, or else a few steps off it.
-        const spin = f.slot * 1.257, near = [4.5, 3.2, 2].map((d) => snap(a, { x: c.x + cos(spin) * d, y: c.y + sin(spin) * d, z: c.z }));
-        f.post = [...a.holds[site].slice(f.slot, f.slot < 3 ? f.slot + 1 : f.slot), ...near].map((q) => snap(a, q)).find((q) => clear(a, q, c)) ?? snap(a, c);
-      }
+      // In a plan you drew, players finish their route first, with its waits, unless they have a spot for after the plant.
+      const way = tac.own && !tac.after?.[f.slot] ? this.route(f, tac.paths[f.slot], mid) : null; if (way) return way;
+      if (!f.post) { f.post = guard(a, tac, f.slot, c); if (!Number.isFinite(walkDist(a, f, f.post))) f.post = guard(a, { ...tac, after: undefined }, f.slot, c); }
       // Cover the ways defenders come back, from their start and from the other site, or wherever a teammate last called one.
-      return { at: f.post, watch: this.lastCall(f) ?? (f.slot % 2 ? { x: c.x, y: c.y, z: c.z } : heading(a, f.post, f.slot ? siteCentre(a, site === 'A' ? 'B' : 'A') : a.def, 9)) };
+      return { at: f.post, watch: this.lastCall(f) ?? (f.slot % 2 && clear(a, f.post, c) ? { x: c.x, y: c.y, z: c.z } : heading(a, f.post, f.slot ? siteCentre(a, site === 'A' ? 'B' : 'A') : a.def, 9)) };
     }
     if (c.state === 'down') {
       const near = this.alive(f.team).reduce((m, x) => (dist(x, c) < dist(m, c) ? x : m));
       if (near === f) { if (dist(f, c) < 0.8) Object.assign(c, { state: 'held', by: f }); return { at: snap(a, c), watch: mid }; }
     }
     const path = tac.paths[f.slot];
-    if (f.leg < path.length && this.t < 56) {
-      const next = path[f.leg];
-      if (dist(f, next) < 1.2) {
-        if (next.w && !f.wait) f.wait = this.t + next.w;
-        if (this.t < f.wait) return { at: next, watch: heading(a, f, mid) };
-        f.leg++; f.wait = 0;
-      }
-      if (f.leg < path.length) return { at: path[f.leg], watch: mid };
-    }
+    // When time runs short the rest of the route is dropped for good.
+    if (this.t >= 56) f.leg = path.length;
+    const way = this.route(f, path, mid); if (way) return way;
     if (!this.go && this.t < GO[tac.tempo] && this.t < 56) return { at: path.at(-1) ?? mid, watch: heading(a, f, mid) };
     this.go = true;
     if (c.by === f && inSite(a, site, f) && !f.target) {
@@ -573,36 +599,55 @@ export class Match {
   /** Throws a grenade if there is a planned or sensible one right now. */
   private lob(f: Fighter): boolean {
     const attacking = f.team === this.attackers, tac = this.sides[f.team][attacking ? 'atk' : 'def'], c = this.charge, call = this.lastCall(f), fresh = call && this.t - call.t < 2.5 ? call : undefined;
-    const has = (k: Nade) => f.nades.includes(k);
+    const has = (k: Nade) => f.nades.includes(k), five = this.alive(f.team);
+    // Once the bomb is down, what was planned for after the plant takes the place of throws that never happened.
+    const down = attacking && c.state === 'set', keep = down && !!tac.keep?.[f.slot], late = down && (keep || tac.nades.some(isLate));
     for (const [i, n] of tac.nades.entries()) {
-      if (n.slot !== f.slot || f.thrown.has(i) || !has(n.kind) || dist(f, n.at) > REACH || !this.throwable(f, n.at)) continue;
-      if (n.when === 'go' ? !(attacking ? this.go : fresh) : this.t < n.when) continue;
-      f.thrown.add(i);
+      // Throws for after the plant belong to the whole team: whoever has one and is close enough.
+      if ((late || n.slot !== f.slot) && !isLate(n)) continue;
+      if (f.thrown.has(i) || !has(n.kind) || dist(f, n.at) > REACH || !this.throwable(f, n.at)) continue;
+      if (n.when === 'go' ? !(attacking ? this.go : fresh) : typeof n.when === 'number' ? this.t < n.when : !down || !this.due(f, n.when)) continue;
+      if (this.taken(f.team, n.kind, n.at, 1.5)) continue;
+      for (const x of isLate(n) ? five : [f]) x.thrown.add(i);
       return this.toss(f, n.kind, n.at);
     }
-    // Keep anything the plan still needs, and leave a gap between improvised throws.
-    const spare = (k: Nade) => has(k) && (this.phase === 'set' || !tac.nades.some((n, i) => n.slot === f.slot && n.kind === k && !f.thrown.has(i)));
+    // Keep anything the plan still needs, with one to spare in case its carrier dies, and leave a gap between improvised throws.
+    const kept = (k: Nade) => { const n = attacking ? tac.nades.filter((q, i) => q.kind === k && isLate(q) && !f.thrown.has(i)).length : 0; return n > 0 && five.reduce((s, x) => s + x.nades.filter((q) => q === k).length, 0) <= n + 1; };
+    const spare = (k: Nade) => has(k) && !kept(k) && (this.phase === 'set' || !tac.nades.some((n, i) => n.slot === f.slot && n.kind === k && !isLate(n) && !f.thrown.has(i)));
     if (this.t - this.lastThrow[f.team] < 1.3) return false;
-    if (attacking && c.state === 'set' && c.work > 0.4 && dist(f, c) > 4 && dist(f, c) < REACH && this.throwable(f, c)) { const k = (['molotov', 'he'] as const).find(spare); if (k) return this.toss(f, k, c); }
+    if (attacking && c.state === 'set' && c.work > 0.4 && dist(f, c) > 4 && dist(f, c) < REACH && this.throwable(f, c)) { const k = (keep ? (['molotov', 'he', 'flash'] as const) : (['molotov', 'he'] as const)).find((q) => has(q) && !this.taken(f.team, q, c, 2)); if (k) return this.toss(f, k, c); }
+    if (keep) return false;
     if (fresh) {
-      const d = dist(f, fresh), k = (['flash', 'he', 'molotov'] as const).find(spare);
-      if (k && d > (k === 'flash' ? 4 : 5) && d < 17 && this.throwable(f, fresh) && this.alive(f.team).every((x) => k === 'flash' || dist(x, fresh) > 3.6)) return this.toss(f, k, fresh);
+      const d = dist(f, fresh), k = (['flash', 'he', 'molotov'] as const).find((q) => spare(q) && !this.taken(f.team, q, fresh, 3));
+      if (k && d > (k === 'flash' ? 4 : 5) && d < 17 && this.throwable(f, fresh) && five.every((x) => k === 'flash' || dist(x, fresh) > 3.6)) return this.toss(f, k, fresh);
     }
     if (attacking && this.phase === 'live' && this.go) {
-      const mid = siteCentre(this.arena, tac.site), d = dist(f, mid), k = (['smoke', 'flash', 'molotov'] as const).find(spare);
-      if (k && d < 15) {
-        const posts = this.arena.holds[tac.site].filter((q) => dist(q, f) > 5 && dist(q, f) < REACH && this.throwable(f, q));
-        if (posts.length) return this.toss(f, k, k === 'flash' && this.throwable(f, mid) ? mid : posts[Math.floor(this.rng() * posts.length)]);
+      const mid = siteCentre(this.arena, tac.site); if (dist(f, mid) >= 15 || !f.nades.some(spare)) return false;
+      const posts = this.unseen(f.team, tac.site).filter((q) => dist(q, f) > 5 && dist(q, f) < REACH && this.throwable(f, q) && five.every((x) => dist(x, q) > 3.6)); if (!posts.length) return false;
+      for (const k of ['smoke', 'flash', 'molotov'] as const) {
+        const free = spare(k) ? (k === 'flash' && this.throwable(f, mid) && !five.some((x) => dist(x, mid) < 5 || this.sees(x, mid)) ? [mid] : posts).filter((q) => !this.taken(f.team, k, q, 4)) : [];
+        if (free.length) return this.toss(f, k, free[Math.floor(this.rng() * free.length)]);
       }
     }
     return false;
   }
+  /** Whether the team already has the same grenade working on a spot. Fire in smoke is a waste as well. */
+  private taken(team: 0 | 1, kind: Nade, at: Pt, r: number) { return this.aims.some((q) => q.team === team && q.kind === kind && q.until > this.t && dist(q.at, at) < r) || (kind === 'molotov' && this.smokes.some((s) => s.until > this.t && dist(s, at) < SMOKE_R)); }
+  /** The spots on a site where a defender could still be: nobody looked there lately, or an enemy was noticed close by. */
+  private unseen(team: 0 | 1, site: Site): Pt[] {
+    const posts = this.arena.holds[site], near = (l: Map<Fighter, Pt & { t: number }>, q: Pt, age: number) => [...l].some(([e, s]) => e.hp > 0 && this.t - s.t < age && dist(s, q) < 4);
+    if (this.t - this.sweptAt > 0.2) { this.sweptAt = this.t; const five = this.alive(team); posts.forEach((q, i) => { if (five.some((x) => dist(x, q) < 2 || (dist(x, q) < 20 && this.sees(x, q)))) this.swept[i] = this.t; }); }
+    return posts.filter((q, i) => this.t - (this.swept[i] ?? -99) > 8 || near(this.seen[team], q, 6) || near(this.heard[team], q, 3));
+  }
+  /** Whether the moment for a throw after the plant has come. */
+  private due(f: Fighter, when: Throw['when']) { const c = this.charge, since = FUSE - (c.t - this.t); return when === 'defuse' ? !!c.by && c.work > 0.4 && dist(f, c) < HEAR.shot / 2 : since >= waits(when as Later); }
   /** Grenades go over walls, but not through a floor. */
   private throwable(f: Fighter, at: Pt) { return (at.z ?? 0) === f.z || clear(this.arena, f, at); }
   private toss(f: Fighter, kind: Nade, at: Pt): boolean {
     f.nades.splice(f.nades.indexOf(kind), 1);
     const skill = this.stat(f, 'utility'), d = dist(f, at), off = (100 - skill) * 0.0035 * d * this.rng(), turn = this.rng() * 6.28;
     const to = snap(this.arena, { x: at.x + cos(turn) * off, y: at.y + sin(turn) * off, z: at.z });
+    this.aims.push({ team: f.team, kind, at: { x: at.x, y: at.y, z: at.z ?? 0 }, until: this.t + 0.45 + d * 0.035 + (kind === 'smoke' ? 7 + skill * 0.08 : kind === 'molotov' ? FIRE[f.team === this.tr ? 'atk' : 'def'].lasts : 2.5) });
     this.air.push({ kind, from: { x: f.x, y: f.y, z: f.z }, to, t0: this.t, t1: this.t + 0.45 + d * 0.035, by: f, skill });
     f.busy = this.t + 0.4; f.ang = atan2(at.y - f.y, at.x - f.x); this.lastThrow[f.team] = this.t;
     return true;

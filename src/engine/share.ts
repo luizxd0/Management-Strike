@@ -3,11 +3,14 @@ import type { ArenaDef, Pt } from './maps.ts';
 
 /** A map every player gets. `mark` tells its versions apart. It is either `by` a player, or `official`: then it counts as one of the game's own. */
 export interface SharedMap extends ArenaDef { by?: string; official?: boolean; mark: string }
-export interface Shared { /** Built-in and official maps an admin switched off. */ off: string[]; maps: SharedMap[] }
+export interface Shared { /** Built-in and official maps an admin switched off. */ off: string[]; maps: SharedMap[]; /** Built-in maps that an admin changed. */ built?: SharedMap[]; /** Built-in maps that an admin deleted. */ gone?: string[]; /** The order an admin put the maps in. Any others come after them. */ order?: string[] }
 /** Where a map you published stands. `mark` is the version in matches, and `sent` the one that waits or was turned down. */
 export interface Sent { key: string; id: number; state: 'waiting' | 'accepted' | 'rejected'; note: string; on: boolean; mark?: string; sent?: string }
 /** One published map, as admins see it. */
 export interface Entry { id: number; by: string; at: number; state: Sent['state']; note: string; on: boolean; official: boolean; now?: ArenaDef; next?: ArenaDef; /** The mark of `next`. */ mark?: string }
+
+/** A built-in map that an admin changed or deleted. */
+export interface Altered { id: string; gone: boolean; /** The new version, if it was changed. */ map?: ArenaDef }
 
 /** Only the parts that belong to a map, always in the same order. Anything else someone put in is left out. */
 export function bare(d: ArenaDef): Omit<ArenaDef, 'id'> {

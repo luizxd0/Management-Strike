@@ -65,6 +65,10 @@ export function gameApi(dir: string, { signUps = 10 } = {}) {
       case 'POST admin/decide': { const q = await json(req); maps.decide(q.id, q.accept, q.note, q.mark, q.official); return maps.all(); }
       case 'POST admin/official': { const q = await json(req); maps.official(q.id, q.on); return maps.all(); }
       case 'POST admin/turn': { const q = await json(req); maps.turn(q.id, q.on); return maps.all(); }
+      case 'POST admin/change': { const q = await json(req, MAP); return maps.change(q.id, q.map, q.mark); }
+      case 'POST admin/remove': maps.remove((await json(req)).id); return maps.all();
+      case 'POST admin/restore': { const q = await json(req); maps.restore(q.id, q.original); return maps.all(); }
+      case 'POST admin/order': maps.arrange((await json(req)).ids); return;
       case 'GET admin/players': return people.players(url.searchParams.get('find'), url.searchParams.get('from'));
       case 'POST admin/player': { const q = await json(req); people.set(me, q.id, q); return; }
       case 'POST admin/password': return people.renew((await json(req)).id, me);

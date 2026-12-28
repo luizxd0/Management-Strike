@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import * as C from '../src/engine/career.ts';
-import { FIRST, LIMIT, ROOKIE_EVERY, SQUAD_MAX, SQUAD_MIN, START, pay, priceRange, swing, type Club, type ClubPlayer, type Listing, type Played, type Rival } from '../src/engine/club.ts';
+import { FIRST, ROOKIE_EVERY, SQUAD_MAX, SQUAD_MIN, START, pay, priceRange, swing, type Club, type ClubPlayer, type Listing, type Played, type Rival } from '../src/engine/club.ts';
 import { player as shown, tenth, type Entry } from '../src/engine/ranking.ts';
 import { same } from '../src/engine/share.ts';
 import { ROLES, STATS, overall, rngFrom, type Player, type Role } from '../src/engine/types.ts';
@@ -11,7 +11,7 @@ import type { Shared } from '../src/engine/share.ts';
 import { line, Refused, type Db } from './db.ts';
 import type { Job, Outcome } from './referee.ts';
 
-const DAY = 86400e3, seed = () => randomBytes(4).readInt32LE(), said = (kind: string, v: string) => `${kind === 'nick' ? 'the nickname' : 'the full name'} ${v}`;
+const seed = () => randomBytes(4).readInt32LE(), said = (kind: string, v: string) => `${kind === 'nick' ? 'the nickname' : 'the full name'} ${v}`;
 /** Plays a match in a thread, and gives up on one that takes far too long. */
 const inThread = (job: Job) => new Promise<Outcome>((ok, no) => { const w = new Worker(new URL('./referee.ts', import.meta.url), { workerData: job, resourceLimits: { maxOldGenerationSizeMb: 512 } }), end = setTimeout(() => { void w.terminate(); no(new Error('A match took too long.')); }, 30000); w.once('message', (m) => { clearTimeout(end); ok(m); void w.terminate(); }); w.once('error', (e) => { clearTimeout(end); no(e); }); w.once('exit', () => { clearTimeout(end); no(new Error('A match ended without a result.')); }); });
 
@@ -21,7 +21,6 @@ export function clubStore(db: Db, shared: () => Shared, play: (job: Job) => Prom
   const player = (r: Row): ClubPlayer => ({ id: r.id, nick: r.nick, name: r.name, country: r.country, role: r.role, stats: JSON.parse(r.stats), potential: r.potential, focus: r.focus, kills: r.kills, deaths: r.deaths, matches: r.matches, ...(r.face !== null && { face: r.face }), ...(r.price !== null && { price: r.price }) });
   const players = (club: number) => all('SELECT * FROM players WHERE club = ? ORDER BY place, id', club).map(player), mine = (user: string) => { const c = get('SELECT * FROM clubs WHERE user = ?', user); if (!c) throw new Refused('Create your squad first.'); return c; };
   const country = (l: Player[]) => { const n: Record<string, number> = {}; for (const p of l.slice(0, 5)) n[p.country] = (n[p.country] ?? 0) + 1; return Object.keys(n).find((k) => n[k] >= C.NATIONAL) ?? null; }, strength = (l: Player[]) => tenth(l.slice(0, 5).reduce((n, p) => n + overall(p), 0) / 5);
-  const since = () => now() - DAY, count = (where: string, ...v: any[]) => Number(get(`SELECT count(*) n FROM matches WHERE at > ? AND ${where}`, since(), ...v)!.n), started = (c: number) => count('a = ?', c), left = (a: number, b: number) => Math.max(0, Math.min(LIMIT.start - started(a), LIMIT.asked - count('b = ?', b), LIMIT.same - count('((a = ? AND b = ?) OR (a = ? AND b = ?))', a, b, b, a)));
   const fresh = (c: Row) => !c.moved && !get('SELECT 1 FROM matches WHERE a = ? OR b = ?', c.id, c.id);
   /** Closes the gaps in the order after someone left. */
   const close = (club: number) => all('SELECT id FROM players WHERE club = ? ORDER BY place, id', club).forEach((p, i) => run('UPDATE players SET place = ? WHERE id = ?', i, p.id));
@@ -36,7 +35,7 @@ export function clubStore(db: Db, shared: () => Shared, play: (job: Job) => Prom
   const view = (user: string): Club | null => {
     const c = get('SELECT * FROM clubs WHERE user = ?', user); if (!c) return null; const higher = Number(get('SELECT count(*) n FROM clubs c JOIN users u ON u.id = c.user WHERE u.blocked = 0 AND c.rating > ?', c.rating)!.n);
     const matches = all('SELECT m.*, f.name, f.tag, f.color, u.name manager FROM matches m JOIN clubs f ON f.id = CASE WHEN m.a = ? THEN m.b ELSE m.a END JOIN users u ON u.id = f.user WHERE m.a = ? OR m.b = ? ORDER BY m.id DESC LIMIT 20', c.id, c.id, c.id).map((m): Played => { const home = m.a === c.id; return { id: m.id, at: m.at, home, foe: { name: m.name, tag: m.tag, color: m.color, manager: m.manager }, map: m.map, score: home ? [m.score_a, m.score_b] : [m.score_b, m.score_a], change: home ? m.change : -m.change, money: home ? m.money_a : m.money_b }; });
-    return { id: c.id, name: c.name, tag: c.tag, color: c.color, money: c.money, rating: c.rating, won: c.won, lost: c.lost, diff: c.diff, place: higher + 1, of: Number(get('SELECT count(*) n FROM clubs')!.n), practice: c.practice, know: JSON.parse(c.know), rookieAt: c.rookie_at, fresh: fresh(c), left: Math.max(0, LIMIT.start - started(c.id)), players: players(c.id), matches };
+    return { id: c.id, name: c.name, tag: c.tag, color: c.color, money: c.money, rating: c.rating, won: c.won, lost: c.lost, diff: c.diff, place: higher + 1, of: Number(get('SELECT count(*) n FROM clubs')!.n), practice: c.practice, know: JSON.parse(c.know), rookieAt: c.rookie_at, fresh: fresh(c), players: players(c.id), matches };
   };
   const others = () => all('SELECT c.*, u.name manager FROM clubs c JOIN users u ON u.id = c.user WHERE u.blocked = 0 ORDER BY c.rating DESC, c.id LIMIT 500');
   return {
@@ -57,11 +56,10 @@ export function clubStore(db: Db, shared: () => Shared, play: (job: Job) => Prom
       if (l.length !== ids.length || new Set(l.map((p) => p?.id)).size !== ids.length || l.some((p) => !ids.includes(p?.id))) throw new Refused('Your squad has changed. Look again.', 409); if (l.some((p) => !ROLES.includes(p.role) || !STATS.includes(p.focus))) throw new Refused('That is not possible.');
       whole(() => { l.forEach((p, i) => run('UPDATE players SET place = ?, role = ?, focus = ? WHERE id = ?', i, p.role, p.focus, p.id)); run('UPDATE clubs SET practice = ? WHERE id = ?', line(q.practice, 40), c.id); });
     },
-    rivals(user: string): Rival[] { const c = mine(user); return others().filter((o) => o.id !== c.id).slice(0, 100).map((o) => { const l = players(o.id); return { id: o.id, name: o.name, tag: o.tag, color: o.color, country: country(l), manager: o.manager, rating: o.rating, strength: strength(l), won: o.won, lost: o.lost, left: left(c.id, o.id) }; }); },
+    rivals(user: string): Rival[] { const c = mine(user); return others().filter((o) => o.id !== c.id).slice(0, 100).map((o) => { const l = players(o.id); return { id: o.id, name: o.name, tag: o.tag, color: o.color, country: country(l), manager: o.manager, rating: o.rating, strength: strength(l), won: o.won, lost: o.lost }; }); },
     /** Plays a match right away, with the squads and tactics both managers have saved. */
     async challenge(user: string, foe: unknown, ban: unknown): Promise<{ id: number; club: Club }> {
       const a = mine(user), b = others().find((o) => o.id === foe); if (!b) throw new Refused('That squad is gone.', 404); if (a.id === b.id) throw new Refused('You cannot play against yourself.'); still(a.id, b.id); if (busy.size > 5) throw new Refused('Many matches are being played. Try again in a moment.', 503);
-      if (!left(a.id, b.id)) throw new Refused(started(a.id) >= LIMIT.start ? `You can start ${LIMIT.start} matches a day.` : count('b = ?', b.id) >= LIMIT.asked ? 'That squad has played enough for today.' : `You can play the same squad ${LIMIT.same} times a day.`, 429);
       const team = (c: Row) => { const l = players(c.id); if (l.length < SQUAD_MIN) throw new Refused('Both squads need five players.'); return { name: c.name, tag: c.tag, color: c.color, country: country(l), know: JSON.parse(c.know), players: l.slice(0, 5).map(({ price: _, ...p }) => p), career: (get('SELECT data FROM careers WHERE user = ?', c.user)?.data as Uint8Array) ?? null }; };
       busy.add(a.id).add(b.id); let id = 0;
       try {

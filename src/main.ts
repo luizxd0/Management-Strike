@@ -1,7 +1,7 @@
 import './style.css';
 import { ARENA, pool } from './engine/maps.ts';
 import { AUTO } from './engine/auto.ts';
-import { NADES, ROLES } from './engine/types.ts';
+import { NADES, ROLES, STAT_INFO, overall } from './engine/types.ts';
 import { GUNS, inHand, type Buying, type Fighter, type Match } from './engine/match.ts';
 import { armouryPage } from './armoury.ts';
 import * as C from './engine/career.ts';
@@ -96,18 +96,28 @@ function show(p = page) {
 }
 const act = (fn: () => unknown, bad = 'That is not possible right now.') => { if (fn() === false) toast(bad); save(); show(); };
 const standings = (div: number, full: boolean) => h('table', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Team'), full && h('th', { class: 'n' }, 'Strength'), h('th', { class: 'n' }, 'Won'), h('th', { class: 'n' }, 'Lost'), h('th', { class: 'n' }, 'Rounds')),
-  C.table(c, div).map((t, i) => h('tr', { class: [t.id === c.me && 'me', i < 2 && div > 0 && 'up', i > 5 && div < C.TIERS.length - 1 && 'down'].filter(Boolean).join(' ') }, h('td', {}, i + 1), h('td', {}, teamName(c, t)), full && h('td', { class: 'n' }, C.strength(c, t).toFixed(0)), h('td', { class: 'n' }, t.won), h('td', { class: 'n' }, t.lost), h('td', { class: 'n' }, (t.diff > 0 ? '+' : '') + t.diff))));
+  C.table(c, div).map((t, i) => h('tr', { class: [t.id === c.me && 'me', i < 2 && div > 0 && 'up', i > 5 && div < C.TIERS.length - 1 && 'down'].filter(Boolean).join(' ') }, h('td', {}, i + 1), h('td', {}, teamName(c, t)), full && h('td', { class: 'n' }, C.fit(c, t).toFixed(0)), h('td', { class: 'n' }, t.won), h('td', { class: 'n' }, t.lost), h('td', { class: 'n' }, (t.diff > 0 ? '+' : '') + t.diff))));
 
 let sDiv = -1;
-/** The league against computer teams: for trying things out, with nothing to gain but the league itself. */
+/** What your players learned in practice so far. */
+function drillCard(): Kid {
+  const me = C.mine(c), real = C.squad(c, me);
+  return h('section', { class: 'card scroll' }, h('h2', {}, 'Your players in practice'), h('table', {}, h('tr', {}, h('th', {}, 'Player'), h('th', {}, 'Trains'), ['Overall', 'Learned', 'Matches', 'K / D'].map((t) => h('th', { class: 'n' }, t))),
+    C.drilled(c, me).map((p, i) => { const up = overall(p) - overall(real[i]); return h('tr', {}, h('td', {}, h('span', { class: 'tm' }, face(p, me.color, 28), p.nick)), h('td', {}, STAT_INFO[p.focus][0]), [overall(p).toFixed(0), h('span', { class: up > 0.05 ? 'plus' : 'soft' }, `+${up.toFixed(1)}`), p.matches, `${p.kills} / ${p.deaths}`].map((v) => h('td', { class: 'n' }, v))); })), h('p', { class: 'soft hint' }, 'They train after every practice match, on top of their real skills. It only counts here. Choose what they train under Squad.'));
+}
+function startOver() {
+  if (!confirm('Start practice over from scratch? The league goes back to season 1, and your players lose what they learned in practice. The practice rating, all practice records and the statistics of every plan are wiped.\n\nYour squad, your money, your matches against managers and your tactics stay.')) return;
+  C.startOver(c, seed()); sDiv = -1; save(); toast('Practice starts from scratch.'); show();
+}
+/** The league against computer teams: for trying things out. What players learn here stays here. */
 function practicePage(): Kid {
   const me = C.mine(c), d = C.today(c)!, g = C.myGame(c), them = g && C.foe(c, g), div = sDiv < 0 ? me.div : sDiv;
-  return [head('Practice', `A league of computer teams, to try out your tactics. It brings no money and no training. ${C.clock(c)} of ${c.days.length}.`),
+  return [head('Practice', `A league of computer teams, to try out your tactics. It brings no money, and what your players learn here only counts here. ${C.clock(c)} of ${c.days.length}.`, btn('Start over', startOver, { title: 'Wipes the practice league and all its records' })),
     h('div', { class: 'two' }, h('div', {}, h('section', { class: 'card' }, h('h2', {}, d.label),
-        them ? [h('div', { class: 'versus' }, h('div', {}, badge(me, 84), h('b', {}, me.name), h('small', {}, flag(C.nation(c, me)), ` Strength ${C.strength(c, me).toFixed(0)}`)), h('span', { class: 'soft' }, 'against'), h('div', {}, badge(them, 84), h('b', {}, them.name), h('small', {}, flag(C.nation(c, them)), ` Strength ${C.strength(c, them).toFixed(0)}, ${C.TIERS[them.div]}`))), btn('Go to the match', prematch, { class: 'go' })]
+        them ? [h('div', { class: 'versus' }, h('div', {}, badge(me, 84), h('b', {}, me.name), h('small', {}, flag(C.nation(c, me)), ` Strength ${C.fit(c, me).toFixed(0)}`)), h('span', { class: 'soft' }, 'against'), h('div', {}, badge(them, 84), h('b', {}, them.name), h('small', {}, flag(C.nation(c, them)), ` Strength ${C.strength(c, them).toFixed(0)}, ${C.TIERS[them.div]}`))), btn('Go to the match', prematch, { class: 'go' })]
           : [h('p', {}, 'You are out of the cup, so there is no match today.'), h('br'), btn('Next day', () => act(() => C.finishDay(c, null)), { class: 'go' })]),
         h('section', { class: 'card scroll' }, h('div', { class: 'row', style: 'margin-bottom:10px' }, C.TIERS.map((t, i) => btn(t, () => { sDiv = i; show(); }, { 'aria-pressed': i === div }))), standings(div, true), h('p', { class: 'soft hint' }, 'The top two go up and the bottom two go down.'))),
-      h('div', {}, h('section', { class: 'card' }, h('h2', {}, 'News'), h('div', { class: 'news' }, c.news.slice(0, 6).map((n) => h('div', {}, h('small', {}, n.day), n.text)))), h('section', { class: 'card scroll' }, h('h2', {}, 'Calendar'), h('table', {}, c.days.map((d, i) => { const g = C.myGame(c, d), t = g && C.foe(c, g), s = g?.score && (g.a === c.me ? g.score : [g.score[1], g.score[0]]); return h('tr', { class: i === c.day ? 'me' : '' }, h('td', {}, d.label), h('td', {}, t ? teamName(c, t) : d.kind === 'cup' && i >= c.day && !d.games.length ? 'To be drawn' : 'No match'), h('td', { class: 'n' }, s ? `${s[0] > s[1] ? 'Won' : 'Lost'} ${s[0]}-${s[1]}` : '')); })))))];
+      h('div', {}, drillCard(), h('section', { class: 'card' }, h('h2', {}, 'News'), h('div', { class: 'news' }, c.news.slice(0, 6).map((n) => h('div', {}, h('small', {}, n.day), n.text)))), h('section', { class: 'card scroll' }, h('h2', {}, 'Calendar'), h('table', {}, c.days.map((d, i) => { const g = C.myGame(c, d), t = g && C.foe(c, g), s = g?.score && (g.a === c.me ? g.score : [g.score[1], g.score[0]]); return h('tr', { class: i === c.day ? 'me' : '' }, h('td', {}, d.label), h('td', {}, t ? teamName(c, t) : d.kind === 'cup' && i >= c.day && !d.games.length ? 'To be drawn' : 'No match'), h('td', { class: 'n' }, s ? `${s[0] > s[1] ? 'Won' : 'Lost'} ${s[0]}-${s[1]}` : '')); })))))];
 }
 
 function settingsPage(): Kid { return [head('Settings', 'Your account.'), h('div', { class: 'settings' }, accountCard(() => void leave()))]; }
@@ -139,7 +149,7 @@ async function rewatch(q: Played, before?: Club) {
 function prematch() {
   const me = C.mine(c), them = C.foe(c, C.myGame(c)!);
   app.replaceChildren(h('main', { class: 'wide' }, head(`${me.name} against ${them.name}`, `Ban one map. They ban one too, and ${pool().length > 3 ? 'the match is drawn from the rest' : 'you play on the one that is left'}.`, btn('Back', () => show('Practice'))),
-    h('div', { class: 'maps' }, pool().map((a) => { const i = fitMap(h('canvas', { width: 480, height: 300 }), mapImage(a)); return btn([i, h('b', {}, `Ban ${a.name}`), h('small', {}, `You know it ${Math.round(me.maps[a.id])}, they know it ${Math.round(them.maps[a.id])}`), h('small', {}, a.about)], () => { const r = C.draftMap(c, a.id); save(); ready(r.map, r.theirBan); }); }))));
+    h('div', { class: 'maps' }, pool().map((a) => { const i = fitMap(h('canvas', { width: 480, height: 300 }), mapImage(a)); return btn([i, h('b', {}, `Ban ${a.name}`), h('small', {}, `You know it ${Math.round(C.knows(c, me, a.id))}, they know it ${Math.round(them.maps[a.id])}`), h('small', {}, a.about)], () => { const r = C.draftMap(c, a.id); save(); ready(r.map, r.theirBan); }); }))));
 }
 const PLANS: [side: 'atk' | 'def', eco: boolean, label: string][] = [['atk', false, 'Terrorist'], ['def', false, 'Counter-Terrorist'], ['atk', true, 'Terrorist eco'], ['def', true, 'Counter-Terrorist eco']];
 /** A plan picker for one kind of round, with Auto on top. */
@@ -254,10 +264,10 @@ function watch(m: Match, v: View) {
 }
 /** Counts a practice result, then shows it. What it changed is worked out from how things stood before. */
 function finish(m: Match) {
-  const me = C.mine(c), v = practiceView(), d = C.today(c)!, tier = me.div, was = c.rating ?? 1000, won = m.score[0] > m.score[1], place = () => C.table(c, me.div).findIndex((t) => t.id === me.id) + 1, before = place(); C.finishDay(c, m); save();
-  const over = c.day === 0, now = place(), up = me.div < tier, facts: [string, Kid, string?][] = [['Practice rating', `${c.rating} (${signed(c.rating! - was)})`, won ? 'plus' : 'minus']];
+  const me = C.mine(c), v = practiceView(), d = C.today(c)!, tier = me.div, was = c.rating ?? 1000, won = m.score[0] > m.score[1], place = () => C.table(c, me.div).findIndex((t) => t.id === me.id) + 1, before = place(), fit = C.fit(c, me); C.finishDay(c, m); save();
+  const learned = (C.fit(c, me) - fit).toFixed(1), over = c.day === 0, now = place(), up = me.div < tier, facts: [string, Kid, string?][] = [['Practice rating', `${c.rating} (${signed(c.rating! - was)})`, won ? 'plus' : 'minus']];
   if (over) facts.push(['Season over', me.div === tier ? `You stay in ${C.TIERS[tier]}` : `You go ${up ? 'up' : 'down'} to ${C.TIERS[me.div]}`, me.div === tier ? '' : up ? 'plus' : 'minus']); else if (d.kind === 'league') facts.push([`${C.TIERS[me.div]} table`, `${nth(now)} of 8${now === before ? '' : `, was ${nth(before)}`}`]); else facts.push(['Cup', d.label === 'Cup final' ? (won ? 'You won the Cup' : 'Runners-up') : won ? 'You go through' : 'You are out']);
-  app.replaceChildren(reportPage(ctx, m, v.teams, d.label, facts, 'Practice') as Node); scrollTo(0, 0);
+  facts.push(['Training, for practice only', `Strength +${learned}`, 'plus']); app.replaceChildren(reportPage(ctx, m, v.teams, d.label, facts, 'Practice') as Node); scrollTo(0, 0);
 }
 
 // Right click does nothing in the game: no browser menu, and no accidental edits on the maps. Only the map editor uses it, to pick up what is there.

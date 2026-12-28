@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARENA, ARENAS, autoLayout, isArenaDef, isOpen, pool, problems, type ArenaDef } from '../src/engine/maps.ts';
+import { ARENA, ARENAS, autoLayout, clear, dist, isArenaDef, isOpen, pool, problems, siteCentre, snap, type ArenaDef } from '../src/engine/maps.ts';
 import { PRESETS, rngFrom, type Tactic } from '../src/engine/types.ts';
 import { GUNS, Match } from '../src/engine/match.ts';
 import * as C from '../src/engine/career.ts';
@@ -27,6 +27,64 @@ test('waiting at a route point delays that player', () => {
   const c = start(), t = own(c, { tempo: 'fast' }), slow = structuredClone(t); slow.paths[0][0].w = 10;
   const after = (x: Tactic) => { const m = new Match('inferno', C.practice(c, x).sides, rngFrom({ s: 4 }), 0); for (let i = 0; i < 80; i++) m.step(); return m.f[0].leg; };
   assert.ok(after(slow) < after(t));
+});
+test('after the plant, players hold where the plan says, and the others find a spot themselves', () => {
+  const c = start(), a = ARENA.get('inferno')!; let seen = 0, defused = 0;
+  for (let s = 1; s < 40 && seen < 6; s++) {
+    const t = own(c, { tempo: 'fast' }), spots = a.holds[t.site].map((q) => snap(a, q)).slice(0, 2).reverse(); C.setAfter(t, 1, spots[0]); C.setAfter(t, 3, spots[1]);
+    const m = new Match('inferno', C.practice(c, t).sides, rngFrom({ s }), 0); let there = 0; while (m.round === 0 && m.phase !== 'end' && m.step()) if (m.phase === 'set') for (const f of m.f) if (f.team === 0 && f.hp > 0 && f.post) {
+      if (f.slot === 1 || f.slot === 3) { assert.ok(dist(f.post, spots[f.slot === 1 ? 0 : 1]) < 0.01); if (dist(f, f.post) < 0.5) there = 1; } else assert.ok(spots.every((q) => dist(q, f.post!) >= 1), 'nobody else takes a chosen spot'); }
+    seen += there; defused++;
+  }
+  assert.ok(seen >= 6, `stood on a chosen spot in ${seen} of ${defused} rounds`);
+});
+test('a player finishes the route you drew after the plant, with its waits, before guarding the bomb', () => {
+  const c = start(), a = ARENA.get('inferno')!, t = own(c, { tempo: 'fast', site: 'A' }), far = snap(a, a.lanes.B[1] ?? a.lanes.B[0]), end = snap(a, a.lanes.B[0]), LURK = 1; t.paths[LURK] = [{ ...far, w: 20 }, end];
+  const watch = (t: Tactic) => { let waited = 0, broke = 0, reached = 0, plants = 0; for (let s = 1; s < 90 && plants < 12; s++) { const m = new Match('inferno', C.practice(c, t).sides, rngFrom({ s }), 0); let set = false, legs = 0;
+    while (m.round === 0 && m.phase !== 'end' && m.step()) { const f = m.f.find((q) => q.team === 0 && q.slot === LURK)!; if (m.phase !== 'set' || f.hp <= 0) continue; if (!set) { set = true; legs = f.leg; if (legs < 2) plants++; } if (legs < 2) { if (f.leg === 0 && m.t < f.wait && dist(f, far) < 1.3) waited++; if (f.leg < 2 && f.post) broke++; if (f.leg === 2) reached = 1; } } }
+    return { waited, broke, reached, plants }; };
+  const drawn = watch(t); assert.ok(drawn.plants >= 5 && drawn.waited > 20 && drawn.broke === 0 && drawn.reached, JSON.stringify(drawn));
+  C.setAfter(t, LURK, siteCentre(a, 'A')); const spot = watch(t); assert.ok(spot.broke > 0 && spot.waited < drawn.waited, 'a spot for after the plant comes first');
+});
+test('spots for after the plant are saved, cleaned up and taken away again', () => {
+  const c = start(), t = own(c, {}), at = siteCentre(ARENA.get('inferno')!, t.site); C.setAfter(t, 4, at); assert.deepEqual(t.after, [null, null, null, null, at]); c.tactics.push(t, own(c, { after: 'x' as any }), own(c, { after: [null, { x: NaN, y: 1 }, null, null, null] }));
+  const l = C.parseSave(JSON.stringify(c)).tactics; assert.deepEqual(l.map((q) => q.after), [t.after, undefined, undefined]); C.setAfter(t, 4, null); assert.ok(!('after' in t));
+  // A spot nobody can walk to is ignored.
+  const a = ARENA.get('inferno')!, m = new Match('inferno', C.practice(c, own(c, { after: Array(5).fill({ x: 0.5, y: 0.5 }) })).sides, rngFrom({ s: 2 }), 0); m.skip(true); assert.ok(m.over && m.f.every((f) => isOpen(a, f.x, f.y, f.z)));
+});
+/** Plays first rounds until the bomb went down in enough of them. Lists what the attackers threw then, and when and by whom the first throw of the plan was made. */
+function throws(t: Tactic, enough = 12) {
+  const c = start(), out: { kind: string; since: number; to: any; bomb: any; work: number }[] = [], plan: { since: number; by: number; work: number; at: number }[] = []; let early = 0, plants = 0, held = 0;
+  for (let s = 1; s < 80 && plants < enough; s++) {
+    const m = new Match('inferno', C.practice(c, t).sides, rngFrom({ s }), 0), us = m.f.filter((q) => q.team === 0); for (const f of m.f) f.money = 9000; m.restock(); let set = -1, done = false; const seen = new Set<unknown>();
+    while (m.round === 0 && m.phase !== 'end' && m.step()) {
+      if (m.phase === 'set' && set < 0) { set = m.t; plants++; held += +us.some((f) => f.hp > 0 && f.nades.includes('molotov')); }
+      const fresh = m.air.filter((b) => b.by.team === 0 && !seen.has(b)); for (const b of fresh) { seen.add(b); if (set >= 0) out.push({ kind: b.kind, since: m.t - set, to: b.to, bomb: { ...m.charge }, work: m.charge.work }); }
+      if (!done && us.some((f) => f.thrown.has(0))) { done = true; if (set < 0) early++; else { const now = fresh.filter((b) => b.kind === 'molotov'); plan.push({ since: m.t - set, by: now[0]?.by.slot ?? -1, work: m.charge.work, at: now.length }); } }
+    }
+  }
+  return { out, plan, early, plants, held };
+}
+test('grenades for after the plant are saved until then, and thrown once at the chosen moment by whoever can', () => {
+  const c = start(), at = snap(ARENA.get('inferno')!, ARENA.get('inferno')!.lanes.A.at(-1)!), plan = (when: any) => own(c, { tempo: 'fast', site: 'A', nades: [{ slot: 0, kind: 'molotov', at, when }] });
+  const now = throws(plan('plant'), 20), wait = throws(plan('plant10')), long = throws(plan('plant30'), 20), def = throws(plan('defuse'));
+  for (const l of [now, wait, long, def]) { assert.equal(l.early, 0, 'never before the plant'); assert.ok(l.held >= l.plants * 0.9, 'someone still carries one when the bomb goes down'); assert.ok(l.plan.every((p) => p.at === 1 && p.by >= 0), 'one player throws it'); }
+  assert.ok(now.plan.length >= now.plants * 0.85 && now.plan.filter((p) => p.since < 3).length > now.plants / 2); assert.ok(new Set(now.plan.map((p) => p.by)).size > 1, 'not always the same player');
+  assert.ok(wait.plan.length > 0 && wait.plan.every((p) => p.since > 9.8)); assert.ok(long.plan.every((p) => p.since > 29.8)); assert.ok(def.plan.every((p) => p.work > 0.4));
+});
+test('two of the same grenade on one spot after the plant are thrown one after the other', () => {
+  const c = start(), at = snap(ARENA.get('inferno')!, ARENA.get('inferno')!.lanes.A.at(-1)!), t = own(c, { tempo: 'fast', site: 'A', nades: [0, 1].map((slot) => ({ slot, kind: 'molotov' as const, at, when: 'plant' as const })) }); let both = 0;
+  for (let s = 1; s < 40 && both < 4; s++) { const m = new Match('inferno', C.practice(c, t).sides, rngFrom({ s }), 0), when = [0, 0]; for (const f of m.f) f.money = 9000; m.restock(); while (m.round === 0 && m.phase !== 'end' && m.step()) for (const i of [0, 1]) if (!when[i] && m.f.some((f) => f.team === 0 && f.thrown.has(i))) when[i] = m.t; if (when[0] && when[1]) { both++; assert.ok(Math.abs(when[1] - when[0]) > 6, 'the second waits for the first to burn out'); } }
+  assert.ok(both > 0);
+});
+test('nobody wastes grenades on a site that a teammate can see is empty, or on a spot that has one already', () => {
+  const c = start(); let all = 0, waste = 0, twice = 0;
+  for (const map of ['dust2', 'inferno', 'nuke', 'train']) { const m = new Match(map, C.practice(c, PRESETS.find((t) => t.map === map && t.side === 'atk' && !t.eco)!).sides, rngFrom({ s: 5 }), 0), seen = new Set<unknown>(); let last: typeof m.air = [];
+    while (!m.over && m.step()) { if (m.t < 0.1) last = []; for (const b of m.air) if (!seen.has(b)) { seen.add(b); twice += +last.some((q) => q.by !== b.by && q.by.team === b.by.team && q.kind === b.kind && b.t0 - q.t0 < 2 && dist(q.to, b.to) < 2); last.push(b); if (b.by.team !== m.attackers || m.phase !== 'live') continue; all++; const mates = m.f.filter((x) => x.team === b.by.team && x.hp > 0), foes = m.f.filter((x) => x.team !== b.by.team && x.hp > 0); waste += +(mates.some((x) => dist(x, b.to) < 16 && clear(m.arena, x, b.to)) && !foes.some((e) => dist(e, b.to) < 7)); } } }
+  assert.ok(all > 100 && waste < all * 0.16, `${waste} of ${all}`); assert.ok(twice < all * 0.03, `${twice} of ${all}`);
+});
+test('leftover grenades can be saved for whoever defuses', () => {
+  const c = start(), t = own(c, { tempo: 'fast' }); C.setKeep(t, true); assert.deepEqual(t.keep, [true, true, true, true, true]); const { out, plants } = throws(t, 20); assert.ok(plants >= 10); assert.ok(out.every((b) => b.work > 0.4 && dist(b.to, b.bomb) < 3), JSON.stringify(out)); const free = throws(own(c, { tempo: 'fast' }), 20); assert.ok(free.out.some((b) => !(b.work > 0.4)), 'others still use them freely'); C.setKeep(t, false); assert.ok(!('keep' in t)); c.tactics.push({ ...t, keep: [false, true, false, false, false] }); assert.deepEqual(C.parseSave(JSON.stringify(c)).tactics.at(-1)!.keep, Array(5).fill(true), 'older plans had it for each player');
 });
 test('a custom map can be added, played, edited, saved and deleted', () => {
   let c = start(); const d = autoLayout({ ...copyOf('inferno'), lanes: {} as any, holds: {} as any });

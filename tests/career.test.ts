@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COUNTRIES, NATIONAL, TIERS, SQUAD_MIN, bestFive, join, nation, swap, buildMatch, draftMap, finishDay, forgetAll, mine, myGame, newCareer, parseSave, rookies, setHold, squad, strength, table, tacticsFor, today, type Career } from '../src/engine/career.ts';
+import { COUNTRIES, NATIONAL, TIERS, SQUAD_MIN, bestFive, drilled, fit, join, knows, startOver, wages, nation, swap, buildMatch, draftMap, finishDay, forgetAll, mine, myGame, newCareer, parseSave, rookies, setHold, squad, strength, table, tacticsFor, today, type Career } from '../src/engine/career.ts';
 import { pool } from '../src/engine/maps.ts';
 import { PRESETS, ROLES, overall } from '../src/engine/types.ts';
 import type { Club } from '../src/engine/club.ts';
@@ -46,7 +46,7 @@ test('three full seasons run cleanly', () => {
     if (c.day === 0) console.log(`season ${c.season - 1} done, now ${TIERS[mine(c).div]}. ${c.news[0].text}`);
     c = parseSave(JSON.stringify(c)); // a reload at any point must be safe
   }
-  assert.equal(squad(c, mine(c)).reduce((n, p) => n + overall(p), 0), start, 'practice trains nobody'); assert.ok(c.rating! > 0 && c.rating !== 1000);
+  assert.equal(squad(c, mine(c)).reduce((n, p) => n + overall(p), 0), start, 'practice leaves your real players alone'); assert.ok(fit(c, mine(c)) > strength(c, mine(c)) + 1, 'but they get better at practice'); assert.ok(c.rating! > 0 && c.rating !== 1000);
 });
 test('every league team plays fourteen matches', () => {
   const c = newCareer('Test Five', 'TST', '#1f5fa8', 7), n = new Map<number, number>();
@@ -55,7 +55,15 @@ test('every league team plays fourteen matches', () => {
   assert.equal(table(c, 5).length, 8); assert.equal(today(c)!.kind, 'league');
 });
 /** A squad as the game server sends it. */
-const club = (n: number, more: Partial<Club> = {}): Club => { const five = newCareer('x', 'X', '#1f5fa8', 77), l = five.teams.slice(0, 2).flatMap((t) => squad(five, t)).slice(0, n).map((p, i) => ({ ...p, id: 1e6 + i })); return { id: 1, name: 'Server Squad', tag: 'SRV', color: '#aa3300', money: 5, rating: 1000, won: 0, lost: 0, diff: 0, place: 1, of: 1, practice: 'nuke', know: { nuke: 99 }, rookieAt: 0, fresh: true, left: 9, players: l, matches: [], ...more }; };
+const club = (n: number, more: Partial<Club> = {}): Club => { const five = newCareer('x', 'X', '#1f5fa8', 77), l = five.teams.slice(0, 2).flatMap((t) => squad(five, t)).slice(0, n).map((p, i) => ({ ...p, id: 1e6 + i })); return { id: 1, name: 'Server Squad', tag: 'SRV', color: '#aa3300', money: 5, rating: 1000, won: 0, lost: 0, diff: 0, place: 1, of: 1, practice: 'nuke', know: { nuke: 99 }, rookieAt: 0, fresh: true, players: l, matches: [], ...more }; };
+test('what players learn in practice stays there, and starting over wipes it with every record', () => {
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 9), k = club(6); join(c, k); const me = mine(c), real = JSON.stringify(squad(c, me)), first = JSON.stringify(c.teams[3]); c.tactics.push({ ...structuredClone(tacticsFor(c, 'nuke', 'atk')[0]), id: 'own:1', own: true, name: 'Kept' });
+  for (let i = 0; i < 4; i++) { if (!myGame(c)) { finishDay(c, null); continue; } const m = buildMatch(c, draftMap(c, 'nuke').map); m.skip(true); finishDay(c, m); }
+  assert.equal(JSON.stringify(squad(c, me)), real, 'the real squad is untouched'); const [p] = drilled(c, me); assert.ok(p.matches >= 3 && p.kills > 0 && p.stats[p.focus] > squad(c, me)[0].stats[p.focus]); assert.ok(fit(c, me) > strength(c, me) && drilled(c, me)[5].matches === 0 && knows(c, me, c.practice) > (me.maps[c.practice] ?? 0) || me.maps[c.practice] >= 99);
+  const kept = parseSave(JSON.stringify(c)); assert.equal(fit(kept, mine(kept)), fit(c, me)); join(kept, k); assert.equal(fit(kept, mine(kept)), fit(c, me), 'the server sending your squad again changes nothing'); const m = buildMatch(c, 'dust2'); assert.equal(m.f[0].p.stats[p.focus], p.stats[p.focus], 'matches use it');
+  const gone = club(6); gone.players.splice(0, 1); join(kept, gone); assert.ok(!(k.players[0].id in kept.drill!.players), 'and it leaves with the player'); wages(c, me);
+  startOver(c, 77); const now = mine(c); healthy(c); alone(c); assert.deepEqual([c.season, c.day, c.rating, c.drill, now.won, now.lost, Object.keys(c.form).length, Object.keys(c.stats).length, Object.keys(c.notes).length], [1, 0, undefined, undefined, 0, 0, 0, 0, 0]); assert.equal(JSON.stringify(squad(c, now)), real); assert.equal(fit(c, now), strength(c, now)); assert.notEqual(JSON.stringify(c.teams[3]), first); assert.equal(c.tactics[0].name, 'Kept'); assert.ok(c.teams.every((t) => t.id === c.me || t.ids.every((i) => c.players[i].matches === 0))); healthy(parseSave(JSON.stringify(c)));
+});
 test('the squad the server keeps takes the place of the one in your career', () => {
   const c = newCareer('Test Five', 'TST', '#1f5fa8', 9), k = club(6); squad(c, c.teams[0])[0].nick = k.players[0].nick.toUpperCase(); join(c, k); const me = mine(c); healthy(c); alone(c); assert.deepEqual([me.name, me.tag, me.color, me.maps.nuke, c.practice], ['Server Squad', 'SRV', '#aa3300', 99, 'nuke']); assert.deepEqual(squad(c, me), k.players);
   const less = club(6); less.players.splice(1, 1); join(c, less); assert.deepEqual(me.ids, less.players.map((p) => p.id)); healthy(c); healthy(parseSave(JSON.stringify(c)));
@@ -72,7 +80,7 @@ test('a new squad is the five you made up, and nobody shares a name with anyone'
 });
 test('the ranking puts higher tiers first, then wins, and finds the best players', () => {
   const c = newCareer('Test Five', 'TST', '#1f5fa8', 3), l = () => c.teams.map((t) => entry(c, t)), t = teamsByRank(l()); assert.deepEqual(t.map((e) => e.team.tier), t.map((_, i) => Math.floor(i / 8)));
-  mine(c).won = 3; assert.equal(teamsByRank(l())[40].team.id, c.me); const [a, b] = squad(c, mine(c)); Object.assign(a, { kills: 30, deaths: 10, matches: 3 }); Object.assign(b, { kills: 20, deaths: 1, matches: 2 });
+  mine(c).won = 3; assert.equal(teamsByRank(l())[40].team.id, c.me); const [a, b] = squad(c, mine(c)); c.drill = { maps: {}, players: { [a.id]: { gain: {}, kills: 30, deaths: 10, matches: 3 }, [b.id]: { gain: {}, kills: 20, deaths: 1, matches: 2 } } };
   assert.equal(playersByRank(l(), 'kills')[0].p.id, a.id); assert.equal(playersByRank(l(), 'ratio')[0].p.id, a.id, 'two matches are too few'); const o = playersByRank(l(), 'overall').map((v) => v.p.overall); assert.equal(o.length, 240); assert.ok(o.every((v, i) => !i || v <= o[i - 1]));
 });
 test('all plan statistics can be reset, and the plans stay', () => {

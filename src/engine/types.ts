@@ -22,9 +22,16 @@ export const overall = ({ stats: s }: Pick<Player, 'stats'>) =>
 export type Tempo = 'fast' | 'normal' | 'slow';
 export const NADES = ['smoke', 'flash', 'he', 'molotov'] as const;
 export type Nade = (typeof NADES)[number];
-/** A planned throw. 'go' means on the call: when attackers move in, or when defenders hear a push. */
-export interface Throw { slot: number; kind: Nade; at: Pt; when: 'go' | number }
-export interface Tactic { id: string; name: string; map: string; side: 'atk' | 'def'; site: Site; tempo: Tempo; paths: Pt[][]; nades: Throw[]; own?: boolean; /** On ready-made Counter-Terrorist plans: which spots each player holds. */ hold?: Lane[]; /** For rounds when the team is saving money. */ eco?: boolean }
+/** Moments after the plant: at once, some seconds later, or when a defuse is heard. The bomb goes off after 40 seconds. */
+export const LATER = ['plant', 'plant5', 'plant10', 'plant15', 'plant20', 'plant25', 'plant30', 'plant35', 'defuse'] as const;
+export type Later = (typeof LATER)[number];
+/** How many seconds after the plant a moment is. */
+export const waits = (when: Later) => +when.slice(5) || 0;
+export const isLate = (n: { when: Throw['when'] }) => (LATER as readonly unknown[]).includes(n.when);
+/** A planned throw. After the plant it is up to anyone on the team who has one, whatever `slot` says. 'go' means on the call: when attackers move in, or when defenders hear a push. */
+export interface Throw { slot: number; kind: Nade; at: Pt; when: 'go' | number | Later }
+export interface Tactic { id: string; name: string; map: string; side: 'atk' | 'def'; site: Site; tempo: Tempo; paths: Pt[][]; nades: Throw[]; own?: boolean; /** On ready-made Counter-Terrorist plans: which spots each player holds. */ hold?: Lane[]; /** For rounds when the team is saving money. */ eco?: boolean;
+  /** Terrorist plans only: where each player holds once the bomb is planted. Without a spot they find one themselves. */ after?: (Pt | null)[]; /** Whether each player saves leftover grenades for whoever defuses. The editor sets it for all of them. */ keep?: boolean[] }
 
 export type Rng = () => number;
 /** Small seeded generator. The state object is saved with the career. */
@@ -77,4 +84,4 @@ function presets(a: Arena): Tactic[] {
 }
 export const PRESETS: Tactic[] = ARENAS.flatMap(presets);
 /** Puts player-made maps next to the built-in ones and rebuilds the ready-made plans to match. The maps in `training` are left out of matches. */
-export function useMaps(defs: ArenaDef[], training: string[] = []) { setCustom(defs); TRAINING.clear(); for (const id of training) TRAINING.add(id); PRESETS.length = 0; PRESETS.push(...ARENAS.flatMap(presets)); }
+export function useMaps(defs: ArenaDef[], training: string[] = [], changed: ArenaDef[] = [], gone: string[] = []) { setCustom(defs, changed, gone); TRAINING.clear(); for (const id of training) TRAINING.add(id); PRESETS.length = 0; PRESETS.push(...ARENAS.flatMap(presets)); }

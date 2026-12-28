@@ -5,7 +5,7 @@ import * as C from '../src/engine/career.ts';
 import type { Buying } from '../src/engine/match.ts';
 import { ARENA, pool, type Pt } from '../src/engine/maps.ts';
 import type { Shared } from '../src/engine/share.ts';
-import { NADES, PRESETS, rngFrom, type Player, type Tactic } from '../src/engine/types.ts';
+import { LATER, NADES, PRESETS, rngFrom, type Player, type Tactic } from '../src/engine/types.ts';
 import { AUTO, versus, type Lineup, type PlanKey, type Replay } from '../src/engine/versus.ts';
 
 export interface Entrant { name: string; tag: string; color: string; country: string | null; know: Record<string, number>; players: Player[]; /** Their saved career, packed. Only tactics are read from it. */ career: Uint8Array | null }
@@ -18,9 +18,10 @@ export function tidy(t: any): Tactic | null {
   const pt = (q: any): Pt | null => (num(q?.x, 0, 400) && num(q?.y, 0, 400) && (q.z === undefined || [0, 1, 2].includes(q.z)) ? { x: q.x, y: q.y, ...(q.z !== undefined && { z: q.z }) } : null);
   if (typeof t?.id !== 'string' || t.id.length > 60 || typeof t.map !== 'string' || !['atk', 'def'].includes(t.side) || !['A', 'B'].includes(t.site) || !['fast', 'normal', 'slow'].includes(t.tempo) || !Array.isArray(t.paths) || t.paths.length !== 5) return null;
   const paths = t.paths.map((l: any) => (Array.isArray(l) && l.length <= 12 ? l.map((q) => { const p = pt(q); return p && (q.w === undefined ? p : num(q.w, 0, 30) ? { ...p, w: q.w } : null); }) : [null]));
-  const nades = (Array.isArray(t.nades) ? t.nades : []).slice(0, 20).map((n: any) => { const at = pt(n?.at); return at && [0, 1, 2, 3, 4].includes(n.slot) && NADES.includes(n.kind) && (n.when === 'go' || num(n.when, 0, 120)) ? { slot: n.slot, kind: n.kind, at, when: n.when } : null; });
-  if (paths.flat().includes(null) || nades.includes(null) || !paths.some((l: Pt[]) => l.length) || (t.side === 'def' && paths.some((l: Pt[]) => !l.length))) return null;
-  return { id: t.id, name: String(t.name).slice(0, 30), map: t.map, side: t.side, site: t.site, tempo: t.tempo, paths, nades, own: true, ...(t.eco && { eco: true }) };
+  const nades = (Array.isArray(t.nades) ? t.nades : []).slice(0, 30).map((n: any) => { const at = pt(n?.at); return at && [0, 1, 2, 3, 4].includes(n.slot) && NADES.includes(n.kind) && (n.when === 'go' || num(n.when, 0, 120) || (t.side === 'atk' && LATER.includes(n.when))) ? { slot: n.slot, kind: n.kind, at, when: n.when } : null; });
+  const after = t.side === 'atk' && t.after != null ? (Array.isArray(t.after) && t.after.length === 5 ? t.after.map((q: any) => (q === null ? null : pt(q) ?? undefined)) : [undefined]) : null;
+  if (after?.includes(undefined) || paths.flat().includes(null) || nades.includes(null) || !paths.some((l: Pt[]) => l.length) || (t.side === 'def' && paths.some((l: Pt[]) => !l.length))) return null;
+  return { id: t.id, name: String(t.name).slice(0, 30), map: t.map, side: t.side, site: t.site, tempo: t.tempo, paths, nades, own: true, ...(t.eco && { eco: true }), ...(after?.some(Boolean) && { after }), ...(t.side === 'atk' && Array.isArray(t.keep) && t.keep.length === 5 && { keep: t.keep.map((q: unknown) => q === true) }) };
 }
 /** The career someone saved, or an empty one when it cannot be read. */
 function career(data: Uint8Array | null): C.Career {

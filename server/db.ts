@@ -42,7 +42,11 @@ const STEPS: (string | ((db: DatabaseSync) => void))[] = [`
     t.ids.slice(0, 8).forEach((i: number, k: number) => { const p = c.players[i], nick = one('nick', line(p.nick, 14)), name = one('name', line(p.name, 30)); put.run(id, k, nick, same(nick), name, same(name), p.country, p.role, p.focus, JSON.stringify(p.stats), p.potential, i); });
   }
   db.exec('DROP TABLE names; ALTER TABLE careers DROP COLUMN ranked');
-}];
+}, `
+  CREATE TABLE altered (map TEXT PRIMARY KEY, data TEXT, mark TEXT, gone INTEGER NOT NULL DEFAULT 0) STRICT;
+`, `
+  CREATE TABLE map_order (map TEXT PRIMARY KEY, place INTEGER NOT NULL) STRICT;
+`];
 
 export function openDb(dir: string) {
   mkdirSync(dir, { recursive: true }); const db = new DatabaseSync(join(dir, 'game.db'));
