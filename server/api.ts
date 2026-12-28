@@ -48,7 +48,8 @@ export function gameApi(dir: string, { signUps = 10 } = {}) {
     if (!url.pathname.startsWith('/api/admin/')) throw new Refused('Not found', 404); if (!me.admin) throw new Refused('Only for admins.', 403);
     switch (what) {
       case 'GET admin/maps': return maps.all();
-      case 'POST admin/decide': { const q = await json(req); maps.decide(q.id, q.accept, q.note, q.mark); return maps.all(); }
+      case 'POST admin/decide': { const q = await json(req); maps.decide(q.id, q.accept, q.note, q.mark, q.official); return maps.all(); }
+      case 'POST admin/official': { const q = await json(req); maps.official(q.id, q.on); return maps.all(); }
       case 'POST admin/turn': { const q = await json(req); maps.turn(q.id, q.on); return maps.all(); }
       case 'GET admin/players': return people.players(url.searchParams.get('find'), url.searchParams.get('from'));
       case 'POST admin/player': { const q = await json(req); people.set(me, q.id, q); return; }

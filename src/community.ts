@@ -14,7 +14,9 @@ export async function withdraw(m: C.OwnMap) { await ask('maps/withdraw', { key: 
 
 export interface AdminList { off: string[]; rows: Entry[] }
 export const entries = () => ask<AdminList>('admin/maps');
-export const decide = (r: Entry, accept: boolean, note = '') => ask<AdminList>('admin/decide', { id: r.id, mark: r.mark, accept, note });
+export const accept = (r: Entry, official: boolean) => ask<AdminList>('admin/decide', { id: r.id, mark: r.mark, accept: true, official });
+export const reject = (r: Entry, note: string) => ask<AdminList>('admin/decide', { id: r.id, mark: r.mark, accept: false, note });
+export const setOfficial = (id: number, on: boolean) => ask<AdminList>('admin/official', { id, on });
 export const turn = (id: number | string, on: boolean) => ask<AdminList>('admin/turn', { id, on });
 
 export interface Person { id: string; name: string; role: 'player' | 'admin' | 'owner'; blocked: boolean; made: number; seen: number; team: string; maps: number }

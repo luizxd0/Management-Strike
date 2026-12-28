@@ -177,16 +177,17 @@ const p=(x,y)=>({x:x+.5,y:y+.5});
 const map={
   id:'train',name:'Train',about:'Take Ivy to flank A, push through Main or drop from the catwalk onto B.',
   w,h, theme:'facility', cells:cells.join(''),mat:mat.join(''),props,
-  sites:{A:[51,33,11,8],B:[41,57,11,7]},atk:p(8,10),def:p(79,61),
+  sites:{A:[51,33,11,8],B:[41,57,11,7]},atk:p(8,10),def:p(77,52),
   lanes:{
     A:[p(24,9),p(32,18),p(35,26)],
     M:[p(38,7),p(70,6),p(71,25)],
     B:[p(26,19),p(26,42),p(31,52)],
   },
   holds:{
-    A:[p(53,29),p(47,36),p(62,36),p(41,29)],
-    M:[p(72,27),p(65,26),p(78,26)],
-    B:[p(53,53),p(48,63),p(39,58),p(61,57)],
+    // Behind the cars, out of sight of the ways in, so attackers have to come close.
+    A:[p(63,37),p(65,41),p(55,40),p(60,31)],
+    M:[p(79,30),p(65,24),p(80,27)],
+    B:[p(55,62),p(66,58),p(66,53),p(55,57)],
   },
   tuned:true,labels:[
     ['T spawn',7.6,10.6],['Dumpster',37.6,13.5],['Alley',52,6.4],['Pigeons',70.2,5.9],
@@ -194,7 +195,7 @@ const map={
     ['A Main',32.1,26.9],['Popdog',38.1,44.4],['Olof',42,24.6],['Sandwich',49.5,27],
     ['Hell',58.5,23.1],['E box',40,37.8],['Camera',62,31.4],['Old bomb',66.2,39.3],
     ['A1',74,36.9],['A2',74,41.3],['Heaven',58.6,43.4],['Z connector',59,48.2],
-    ['CT stairs',82.4,47.3],['CT spawn',79,62],['B halls',25.8,56.5],['B ramp',32,52.9],
+    ['CT stairs',82.4,47.3],['CT spawn',78,53.7],['B halls',25.8,56.5],['B ramp',32,52.9],
     ['Sidewalk',52,52.9],['Upper B',31.8,69],['Catwalk',46,69],['Headshot',65.7,68.9],
     ['Spools',37.7,60.1],['Back site',68.6,60.4],
   ]

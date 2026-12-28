@@ -3,7 +3,6 @@ import dust2 from './arenas/dust2.json' with { type: 'json' };
 import inferno from './arenas/inferno.json' with { type: 'json' };
 import nuke from './arenas/nuke.json' with { type: 'json' };
 import train from './arenas/train.json' with { type: 'json' };
-import mirage from './arenas/mirage.json' with { type: 'json' };
 import { PROP, PROPS, doorway, footprint, type Prop } from './props.ts';
 /** The usual map size. A map can bring its own, up to the largest. */
 export const MW = 64, MH = 40, SIZE = { minW: 40, minH: 28, maxW: 96, maxH: 72 };
@@ -117,7 +116,7 @@ const snaps = new Map<string, Pt>(), fields = new Map<string, Float32Array>();
 /** The next cell along the way for each distance field, filled in as it is needed. */
 const steps = new WeakMap<Float32Array, Int16Array>();
 let lastArena: Arena | null = null, byCell: (Float32Array | undefined)[] = [];
-export const ARENAS: Arena[] = [dust2, inferno, nuke, mirage, train].map(d => build(d as ArenaDef));
+export const ARENAS: Arena[] = [dust2, inferno, nuke, train].map(d => build(d as ArenaDef));
 export const ARENA = new Map(ARENAS.map((a) => [a.id, a]));
 /** Maps that can be trained on, but are not played in matches. */
 export const TRAINING = new Set<string>();

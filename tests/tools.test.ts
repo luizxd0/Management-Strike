@@ -29,14 +29,14 @@ test('waiting at a route point delays that player', () => {
   assert.ok(after(slow) < after(t));
 });
 test('a custom map can be added, played, edited, saved and deleted', () => {
-  let c = start(); const d = autoLayout({ ...copyOf('mirage'), lanes: {} as any, holds: {} as any });
+  let c = start(); const d = autoLayout({ ...copyOf('inferno'), lanes: {} as any, holds: {} as any });
   assert.deepEqual(problems(d), []); assert.ok(isArenaDef(d));
   C.saveMap(c, d); assert.ok(ARENA.has('map:1')); assert.ok(!pool().some((a) => a.id === 'map:1'), 'your own map is for training'); for (let i = 0; i < 30; i++) assert.notEqual(C.draftMap(c, ARENAS[i % ARENAS.length].id).map, 'map:1');
   c.tactics.push({ ...own(c, {}), map: 'map:1' });
   const m = C.buildMatch(c, 'map:1'); m.skip(true); assert.ok(m.over);
   c = C.parseSave(JSON.stringify(c)); assert.ok(ARENA.has('map:1'), 'survives a reload');
   C.saveMap(c, { ...d, cells: '0'.repeat(d.cells.length) }); assert.ok(!ARENA.has('map:1'), 'a broken map cannot be used at all'); C.saveMap(c, d);
-  C.deleteMap(c, 'map:1'); assert.equal(c.tactics.length, 0); assert.equal(ARENAS.length, 5);
+  C.deleteMap(c, 'map:1'); assert.equal(c.tactics.length, 0); assert.equal(ARENAS.length, 4);
 });
 test('map problems are explained', () => {
   const d = copyOf('dust2');

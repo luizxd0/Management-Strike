@@ -28,8 +28,9 @@ test('attackers alive at time get nothing', () => {
   assert.equal(m.message, 'Time ran out'); assert.equal(f.money, was[0]); assert.equal(g.money, was[1] + 1900);
 });
 function defuse(kit: boolean) {
-  const m = match(), d = team(m, 1)[0]; for (const f of m.f) if (f !== d && f.team === 1) f.hp = 0;
-  for (const f of team(m, 0)) { const q = ARENA.get('dust2')!.atk; f.hp = f.slot ? 0 : 100; Object.assign(f, { x: q.x, y: q.y }); f.blind = 1e9; }
+  // On this map the last attacker does not walk into view before the defuse is done.
+  const m = match(1, 'inferno'), d = team(m, 1)[0]; for (const f of m.f) if (f !== d && f.team === 1) f.hp = 0;
+  for (const f of team(m, 0)) { const q = m.arena.atk; f.hp = f.slot ? 0 : 100; Object.assign(f, { x: q.x, y: q.y }); f.blind = 1e9; }
   const at = { x: Math.floor(d.x) + 0.5, y: Math.floor(d.y) + 0.5 }; Object.assign(d, at); d.kit = kit; d.main = null; d.nades = [];
   Object.assign(m.charge, { state: 'set', ...at, by: null, t: m.t + PAY.loss.length + 35, work: 0 }); m.phase = 'set';
   const from = m.t, was = [d.money, m.f[0].money]; while (m.phase === 'set') m.step();
@@ -43,7 +44,7 @@ test('defusing takes 5 seconds with a kit and 10 without, and pays correctly', (
 test('ammo is spent, reloading throws away the magazine, and limits hold through full matches', () => {
   let reloads = 0, knives = 0, sidearms = 0, walks = 0, picks = 0;
   for (let s = 0; s < 4; s++) {
-    const m = match(s + 1, ['dust2', 'inferno', 'mirage', 'dust2'][s]), before = new Map<Fighter, { spare: number; hand: unknown; main: unknown }>();
+    const m = match(s + 1, ['dust2', 'inferno', 'nuke', 'dust2'][s]), before = new Map<Fighter, { spare: number; hand: unknown; main: unknown }>();
     while (m.step()) for (const f of m.f) {
       const h = inHand(f), was = before.get(f);
       assert.ok(h.mag >= 0 && h.mag <= h.gun.mag && h.spare >= 0, `${h.gun.name} ${h.mag} ${h.spare}`); assert.ok(f.side && f.money >= 0 && f.money <= PAY.max); assert.ok(!f.helmet || f.armor > 0);

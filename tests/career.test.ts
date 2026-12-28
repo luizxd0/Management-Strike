@@ -28,7 +28,7 @@ test('careers from before the Neighborhood keep their tier and get eight new tea
   assert.equal(parseSave(JSON.stringify(now)).teams.length, 48, 'only once');
 });
 test('your spots for holding A, the middle and B change your ready-made plans, and only yours', () => {
-  const c = newCareer('Test Five', 'TST', '#1f5fa8', 3), at = { x: 65.5, y: 23.5 }, id = 'inferno:Two, one, two', of = () => tacticsFor(c, 'inferno', 'def').find((t) => t.id === id)!, usual = structuredClone(of().paths);
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 3), at = { x: 65.5, y: 23.5, z: 0 }, id = 'inferno:Two, one, two', of = () => tacticsFor(c, 'inferno', 'def').find((t) => t.id === id)!, usual = structuredClone(of().paths);
   setHold(c, 'inferno', 'A', [at]); assert.deepEqual(of().paths[0][0], at); assert.deepEqual(of().paths[2], usual[0], 'the next player takes the first spot worked out for the map'); assert.deepEqual(PRESETS.find((t) => t.id === id)!.paths, usual, 'opponents keep the usual ones');
   const again = parseSave(JSON.stringify(c)); assert.deepEqual(again.holds, { inferno: { A: [at] } }); const m = buildMatch(again, 'inferno'); m.skip(true); assert.ok(m.over);
   setHold(c, 'inferno', 'A', []); assert.deepEqual(of().paths, usual); assert.deepEqual(c.holds, {});
@@ -75,11 +75,11 @@ test('a team counts as from a country once three starters share it', () => {
 test('most computer teams have a home country, also in older saves, and your team is left alone', () => {
   const homes = (c: Career) => c.teams.filter((t) => t.id !== c.me && nation(c, t)).length;
   for (const seed of [1, 2, 3]) {
-    const c = newCareer('Test Five', 'TST', '#1f5fa8', seed); assert.ok(homes(c) >= 20 && homes(c) <= 37, `${homes(c)} of 39`);
+    const c = newCareer('Test Five', 'TST', '#1f5fa8', seed); assert.ok(homes(c) >= 20 && homes(c) <= 43, `${homes(c)} of 47`);
     // An older save: countries at random, and one name edited by hand.
     const old = JSON.parse(JSON.stringify(c)) as Career; delete old.homes; const names: Record<string, string> = { BRA: 'Caio Moura', DNK: 'Mads Holt', FRA: 'Theo Garnier', POL: 'Marek Lis', FIN: 'Eero Salo' }, ks = Object.keys(names);
     for (const t of old.teams) t.ids.forEach((i, k) => { old.players[i].country = ks[k % 5]; old.players[i].name = names[ks[k % 5]]; }); for (const t of old.teams) old.players[t.ids[0]].name = 'My Own Name';
-    const now = parseSave(JSON.stringify(old)); assert.ok(homes(now) >= 15, `${homes(now)} of 39 after loading`); assert.deepEqual(squad(now, mine(now)), squad(old, mine(old))); for (const t of now.teams) { assert.equal(now.players[t.ids[0]].name, 'My Own Name'); assert.equal(now.players[t.ids[0]].country, 'BRA'); } healthy(now);
+    const now = parseSave(JSON.stringify(old)); assert.ok(homes(now) >= 15, `${homes(now)} of 47 after loading`); assert.deepEqual(squad(now, mine(now)), squad(old, mine(old))); for (const t of now.teams) { assert.equal(now.players[t.ids[0]].name, 'My Own Name'); assert.equal(now.players[t.ids[0]].country, 'BRA'); } healthy(now);
     assert.deepEqual(parseSave(JSON.stringify(now)).players, now.players, 'only once'); for (const p of Object.values(c.players)) assert.ok(COUNTRIES.includes(p.country));
   }
 });
@@ -91,11 +91,11 @@ test('best five fields the strongest, and those already playing keep their numbe
   c.players[id].energy = 20; assert.ok(ready(c.players[id]) < overall(c.players[id]));
 });
 test('saves from before a map was added, or after one was removed, still play', () => {
-  const c = newCareer('Test Five', 'TST', '#1f5fa8', 4), old = JSON.parse(JSON.stringify(c)); delete old.plan.mirage; for (const t of old.teams) { delete t.maps.mirage; t.maps.gone = 60; }
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 4), old = JSON.parse(JSON.stringify(c)); delete old.plan.train; for (const t of old.teams) { delete t.maps.train; t.maps.gone = 60; }
   old.practice = 'gone'; old.plan.gone = { atk: 'own:9', def: 'gone:Lean A' }; old.notes['3:gone'] = [4, 2, 6, 1]; old.form['gone:Rush A'] = { n: 5, w: 2, e: 2, s: 1 };
   old.tactics.push({ id: 'own:9', name: 'Mine', own: true, map: 'gone', side: 'atk', site: 'A', tempo: 'normal', nades: [], paths: Array.from({ length: 5 }, () => [{ x: 9, y: 9 }]) });
-  const kept = parseSave(JSON.stringify(old)); assert.equal(kept.practice, 'dust2'); assert.ok(kept.teams.every((t) => t.maps.mirage >= 20));
+  const kept = parseSave(JSON.stringify(old)); assert.equal(kept.practice, 'dust2'); assert.ok(kept.teams.every((t) => t.maps.train >= 20));
   while (!myGame(kept)) finishDay(kept, null); const { map, theirBan } = draftMap(kept, 'dust2'); assert.equal(new Set(['dust2', map, theirBan]).size, 3);
   for (const id of [map, theirBan]) assert.ok(pool().some(a => a.id === id));
-  const m = buildMatch(kept, 'mirage'); m.skip(true); assert.ok(m.over); finishDay(kept, m);
+  const m = buildMatch(kept, 'train'); m.skip(true); assert.ok(m.over); finishDay(kept, m);
 });

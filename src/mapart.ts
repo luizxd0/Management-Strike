@@ -3,8 +3,6 @@ import { FONT, PX, canvas, fade, hash, noise, rgb, round, tint } from './art.ts'
 import { drawProp, layer } from './propart.ts';
 import { HIGH, STAIRS, build, passages, sills, siteFloor, tuck, type Arena, type ArenaDef, type Theme } from './engine/maps.ts';
 import { PROP, footprint, type Prop } from './engine/props.ts';
-import mirage from './engine/arenas/mirage.json' with { type: 'json' };
-import mirageOutline from './engine/arenas/mirage-outline.json' with { type: 'json' };
 
 type G = CanvasRenderingContext2D;
 /** The size of a map's picture. */
@@ -313,9 +311,7 @@ export function paintMap(def: ArenaDef, z = 0, bare = false): HTMLCanvasElement 
   if (L.trim) {
     put(2, 3, 4);
     for (const [x, y, w, h] of blocks(a.cells, '2', MW, MH)) drawProp(g, { k: 'crate', x: x + w / 2, y: y + h / 2, w, h, a: 0 }, pal);
-    // Preserve the radar's sub-cell wall angles while the traced grid is intact.
-    const traced = !z && def.id === mirage.id && def.cells === mirage.cells;
-    walls(g, a, L, pathOf(traced ? mirageOutline as [number, number][][] : outlines(MW, MH, wall, (x, y) => a.cells[y * MW + x] === '3', true)), mat);
+    walls(g, a, L, pathOf(outlines(MW, MH, wall, (x, y) => a.cells[y * MW + x] === '3', true)), mat);
   } else {
     for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) if ('023'.includes(a.cells[y * MW + x])) sg.fillRect(x * PX, y * PX, PX, PX);
     // Contact shadow around everything solid, then a long one for the sun.

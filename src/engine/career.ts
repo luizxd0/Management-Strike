@@ -278,11 +278,14 @@ export function* balance(map: string, matches: number): Generator<{ atk: number;
 
 // --- Player-made maps ----------------------------------------------------------------
 let shared: Shared = { off: [], maps: [] };
-/** Takes over what the game server says: the maps every player gets, and the built-in ones that are switched off. */
+/** The official maps in play, by id. For the maker that can be the id of their own copy, which then no longer counts as theirs. */
+export const official = new Set<string>();
+/** Takes over what the game server says: the maps every player gets, and the built-in and official ones that are switched off. */
 export const setShared = (s: Shared) => { shared = s; };
 /** Puts all maps into play and repairs anything that pointed at an old version. Matches use the built-in and the accepted maps. Your own maps are for training, except for one that was accepted just as it is. */
 export function syncMaps(c: Career) {
-  const own = c.custom.filter((m) => !problems(m).length), theirs = shared.maps.filter((s) => isArenaDef(s) && !problems(s).length), same = (s: SharedMap) => own.find((m) => `pub:${m.pub}` === s.id && mark(m) === s.mark), live = new Set(theirs.map((s) => same(s)?.id));
+  const own = c.custom.filter((m) => !problems(m).length), theirs = shared.maps.filter((s) => isArenaDef(s) && !problems(s).length), same = (s: SharedMap) => own.find((m) => `pub:${m.pub}` === s.id && mark(m) === s.mark), live = new Set(theirs.filter((s) => !shared.off.includes(s.id)).map((s) => same(s)?.id));
+  official.clear(); for (const s of theirs) if (s.official) official.add(same(s)?.id ?? s.id);
   useMaps([...theirs.filter((s) => !same(s)), ...own], [...shared.off, ...own.filter((m) => !live.has(m.id)).map((m) => m.id)]);
   const r = rngFrom({ s: c.season * 31 + c.custom.length });
   for (const t of c.teams) for (const a of ARENAS) t.maps[a.id] ??= Math.round(20 + r() * 30);

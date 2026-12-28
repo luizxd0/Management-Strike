@@ -65,6 +65,23 @@ test('maps are switched off and on, but three always stay', async () => {
   for (const id of extra) s.turn(id, true);
   assert.deepEqual(s.shared(), { off: [], maps: [] }); assert.throws(() => s.turn('nope', false), /gone/);
 });
+test('an official map names nobody, and stays for training while it is off', async () => {
+  const { ids: [ann], maps: s } = await club('Ann'), one = named(oneFloor('map:5'), 'Yard'), a = s.publish(ann, { key: key(1), map: one }); assert.throws(() => s.official(a.id, true), /Accept that map first/);
+  s.decide(a.id, true, '', a.sent, true); let [m] = s.shared().maps; assert.deepEqual([m.official, 'by' in m, JSON.stringify(s.shared()).includes('Ann')], [true, false, false]); assert.deepEqual([s.all().rows[0].official, s.all().rows[0].by], [true, 'Ann'], 'admins still see who sent it');
+  s.turn(a.id, false); assert.deepEqual([s.shared().off, s.shared().maps.length], [['pub:1'], 1]); s.official(a.id, false); assert.deepEqual(s.shared(), { off: [], maps: [] }); s.turn(a.id, true); [m] = s.shared().maps; assert.deepEqual([m.official, m.by], [undefined, 'Ann']);
+  s.official(a.id, true); assert.equal(s.shared().maps[0].official, true); const b = s.publish(ann, { key: key(1), map: { ...one, about: 'New.' } }); s.decide(b.id, true, '', b.sent); assert.equal(s.shared().maps[0].by, 'Ann', 'each version is decided on its own');
+});
+test('a database from before official maps catches up, and keeps its maps', async () => {
+  const { d, db, ids: [ann], maps: s } = await club('Ann'), a = s.publish(ann, { key: key(1), map: oneFloor('map:1') }); s.decide(a.id, true, '', a.sent); const was = s.shared(); db.exec('ALTER TABLE maps DROP COLUMN official; PRAGMA user_version = 1');
+  const now = mapStore(base(d)); assert.deepEqual(now.shared(), was); now.official(a.id, true); assert.equal(now.shared().maps[0].official, true);
+});
+test('your own map no longer counts as yours once it is official', () => {
+  const c = C.newCareer('Test', 'TST', '#1f5fa8', 5), mine = named(oneFloor('map:1'), 'Yard'), map = { ...bare(mine), id: 'pub:2', official: true, mark: mark(mine) }; C.saveMap(c, { ...mine, pub: 2 }); assert.equal(C.official.size, 0);
+  C.setShared({ off: [], maps: [map] }); C.syncMaps(c); assert.deepEqual([...C.official], ['map:1']); assert.ok(!TRAINING.has('map:1') && !ARENA.has('pub:2')); C.setShared({ off: ['pub:2'], maps: [map] }); C.syncMaps(c); assert.ok(C.official.has('map:1') && TRAINING.has('map:1'));
+  // Changed since, it is a map of your own next to the official one. For everyone else there is only the official one.
+  C.setShared({ off: [], maps: [map] }); C.saveMap(c, { ...c.custom[0], about: 'New.' }); assert.deepEqual([...C.official], ['pub:2']); assert.ok(TRAINING.has('map:1') && !TRAINING.has('pub:2')); C.deleteMap(c, 'map:1'); C.setShared({ off: ['pub:2'], maps: [map] }); C.syncMaps(c); assert.ok(ARENA.has('pub:2') && TRAINING.has('pub:2'));
+  C.setShared({ off: [], maps: [] }); C.syncMaps(c); assert.equal(C.official.size, 0);
+});
 test('broken maps are refused', async () => {
   const { ids: [ann], maps: s } = await club('Ann'), d = oneFloor('map:1'), no = (q: object, why: RegExp) => assert.throws(() => s.publish(ann, { key: key(1), map: d, ...q }), why);
   no({ key: 'x' }, /cannot be published/); no({ map: null }, /not a map/); no({ map: { ...d, cells: '1' } }, /not a map/); no({ map: { ...d, cells: '0'.repeat(d.cells.length) } }, /not ready/); assert.equal(s.all().rows.length, 0);
@@ -79,8 +96,8 @@ test('over the network, everyone gets only what is theirs', async () => {
     const boss = await join('Boss'), ann = await join('Ann'); assert.equal((await call('me', undefined, boss)).out.user.admin, true); assert.deepEqual([(await call('me', undefined, ann)).out.user.name, (await call('me')).out.first], ['Ann', false]);
     const { id } = (await call('me', undefined, ann)).out.user, c = C.newCareer('Harbour', 'HBR', '#1f5fa8', 5); assert.deepEqual((await call('career?rev=0&mark=a', pack(c), ann)).out, { rev: 1 }); assert.equal((await call('career?rev=0&mark=a', pack(c), ann)).code, 409); assert.equal((await call('career', undefined, ann)).out.career, JSON.stringify(c)); assert.equal((await call('career', undefined, boss)).out.career, null);
     const s = (await call('maps/publish', { key: key(1), map: oneFloor('map:1') }, ann)).out; assert.equal(s.state, 'waiting'); assert.equal((await call('maps', undefined, ann)).out.mine.length, 1); assert.ok(!('waiting' in (await call('maps', undefined, ann)).out)); assert.deepEqual([(await call('maps', undefined, boss)).out.waiting, (await call('maps', undefined, boss)).out.mine], [1, []]);
-    for (const [p, b] of [['admin/maps'], ['admin/players'], ['admin/decide', { id: 1, accept: true, mark: s.sent }], ['admin/turn', { id: 'inferno', on: false }], ['admin/player', { id, admin: true }], ['admin/password', { id }]] as [string, object?][]) assert.equal((await call(p, b, ann)).code, 403, p);
-    assert.equal((await call('admin/decide', { id: 1, accept: true, mark: s.sent }, boss)).out.rows[0].state, 'accepted'); assert.equal((await call('maps', undefined, ann)).out.maps[0].by, 'Ann'); assert.equal((await call('admin/player', { id, admin: true }, boss)).code, 200); assert.equal((await call('admin/maps', undefined, ann)).code, 200);
+    for (const [p, b] of [['admin/maps'], ['admin/players'], ['admin/decide', { id: 1, accept: true, mark: s.sent }], ['admin/turn', { id: 'inferno', on: false }], ['admin/official', { id: 1, on: true }], ['admin/player', { id, admin: true }], ['admin/password', { id }]] as [string, object?][]) assert.equal((await call(p, b, ann)).code, 403, p);
+    assert.equal((await call('admin/decide', { id: 1, accept: true, mark: s.sent }, boss)).out.rows[0].state, 'accepted'); assert.equal((await call('maps', undefined, ann)).out.maps[0].by, 'Ann'); assert.equal((await call('admin/official', { id: 1, on: true }, boss)).out.rows[0].official, true); assert.equal((await call('maps', undefined, ann)).out.maps[0].by, undefined); assert.equal((await call('admin/player', { id, admin: true }, boss)).code, 200); assert.equal((await call('admin/maps', undefined, ann)).code, 200);
     // Another website cannot do anything in your name.
     assert.equal((await call('account/logout', {}, ann, { origin: 'http://evil.example' })).code, 403); assert.equal((await call('account/logout', {}, ann, { origin: 'null' })).code, 403); assert.equal((await call('maps/publish', '{}', ann, { 'content-type': 'text/plain' })).code, 415); assert.equal((await call('maps/withdraw', '{', ann, { origin: `http://${host}` })).code, 400);
     assert.equal((await call('maps/publish', { x: 'x'.repeat(500e3) }, ann).catch(() => ({ code: 413 }))).code, 413); assert.equal((await call('nothing', undefined, ann)).code, 404); assert.match((await call('account/login', { name: 'Ann', password: PASS }, '', { 'x-forwarded-proto': 'https' })).cookie, /; Secure/);

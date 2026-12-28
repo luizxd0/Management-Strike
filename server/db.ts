@@ -17,6 +17,8 @@ const STEPS = [`
   CREATE TABLE maps (id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL REFERENCES users ON DELETE CASCADE, key TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting', 'accepted', 'rejected')), note TEXT NOT NULL DEFAULT '', playing INTEGER NOT NULL DEFAULT 1, now TEXT, now_mark TEXT, next TEXT, next_mark TEXT, UNIQUE (user, key)) STRICT;
   CREATE INDEX maps_state ON maps (state); CREATE INDEX maps_mark ON maps (now_mark);
   CREATE TABLE switched_off (map TEXT PRIMARY KEY) STRICT;
+`, `
+  ALTER TABLE maps ADD COLUMN official INTEGER NOT NULL DEFAULT 0;
 `];
 
 export function openDb(dir: string) {

@@ -2,7 +2,7 @@
 
 A browser game about running a tactical shooter team. Sign players, train them, draw the tactics, and watch every match live from above as you climb from the Neighborhood to Tier S.
 
-Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke, Mirage and Train.
+Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke and Train.
 
 ## What is in it
 
@@ -11,9 +11,9 @@ Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke, Mir
 - **Economy:** weapon prices, kill rewards, loss bonuses, armour and defuse kits.
 - **Tactics editor:** draw routes, holding spots and grenades for the Terrorist and Counter-Terrorist sides and for eco rounds, then test them live.
 - **Auto tactics:** picks a plan every round from your results, and from what it has seen of the opponent.
-- **Five built-in maps**, each measured to be fair to both sides, and a **map editor** to build your own: up to three floors joined by stairs, high ground with ramps and ways underneath it, walls that players can walk under, boxes that players jump onto to get up, edges they can jump down from, windows they can climb through, materials for floors and walls, doors and windows, about 40 objects of any size, and a picture to trace. Closed doors stay shut until a player pushes them open. It can also check whether a map is fair.
+- **Four built-in maps**, each measured to be fair to both sides, and a **map editor** to build your own: up to three floors joined by stairs, high ground with ramps and ways underneath it, walls that players can walk under, boxes that players jump onto to get up, edges they can jump down from, windows they can climb through, materials for floors and walls, doors and windows, about 40 objects of any size, and a picture to trace. Closed doors stay shut until a player pushes them open. It can also check whether a map is fair.
 - **Accounts.** Admins can make others admin, give a new password to someone who forgot theirs, and block players.
-- **Published maps:** players publish the maps they build, and an admin accepts or rejects each one. Accepted maps are played in everyone's matches. All others stay with their maker, for training. Admins also switch maps on and off.
+- **Published maps:** players publish the maps they build, and an admin accepts or rejects each one. Accepted maps are played in everyone's matches, either with their maker's name on them or as official maps, which look just like the built-in ones. All others stay with their maker, for training. Admins also switch maps on and off.
 - **Statistics:** numbers for every plan, practice runs, and a full report after each match.
 
 Players have an account with a name and a password. Careers, maps and accounts are kept in the game's database, so you can go on with your career on any device.
@@ -59,9 +59,9 @@ npm test
 
 ## Built-in maps
 
-The map definitions in `src/engine/arenas/` ship with the game. To regenerate Mirage from the supplied 1024 × 1024 radar, run `node scripts/mirage.mjs` from the project root. The script checks the area shared by the traced floor and the radar's alpha mask divided by their union. It requires at least 98% overlap. Movement uses an 84 × 72 grid with a separate Underpass. The script checks routes and connectivity separately.
+The map definitions in `src/engine/arenas/` ship with the game. To regenerate Train from its 512 × 512 radar, run `node scripts/train.mjs` from the project root with the radar's path. The script checks the area shared by the traced floor and the radar divided by their union. It requires at least 98% overlap. Movement uses an 86 × 72 grid. The script checks routes and connectivity separately.
 
-For the existing server with the three published versions of Dust2, Inferno and Nuke, `node scripts/promote-maps.ts data` performs a one-time migration. Run it with the server stopped. It backs up the database, verifies the published versions, transfers career references and retires the matching publications in one transaction. New installations already include all five maps.
+For the existing server with the three published versions of Dust2, Inferno and Nuke, `node scripts/promote-maps.ts data` performs a one-time migration. Run it with the server stopped. It backs up the database, verifies the published versions, transfers career references and retires the matching publications in one transaction. New installations already include those three maps.
 
 ## How the code is laid out
 

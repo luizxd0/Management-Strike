@@ -1,31 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARENA, HIGH, layout, pool, problems, siteCentre, trace } from '../src/engine/maps.ts';
+import { ARENA, layout, pool, problems } from '../src/engine/maps.ts';
 import { newCareer, parseSave } from '../src/engine/career.ts';
 import { moveReferences } from '../scripts/promote-maps.ts';
 
-test('all five maps are built in and available to a new club', () => {
+test('all four maps are built in and available to a new club', () => {
   const c = newCareer('Test', 'TST', '#1f5fa8', 5);
   assert.deepEqual(c.custom, []);
-  assert.deepEqual(pool().map(a => a.id), ['dust2', 'inferno', 'nuke', 'mirage', 'train']);
+  assert.deepEqual(pool().map(a => a.id), ['dust2', 'inferno', 'nuke', 'train']);
   for (const a of pool()) {
     assert.ok(!a.custom);
     assert.deepEqual(problems(a), []);
     assert.ok(c.teams.every(t => Number.isFinite(t.maps[a.id])));
     if (a.tuned) assert.ok(layout(a).tuned);
-  }
-});
-
-test('Mirage has a lower passage under Short and elevated approaches to both sites', () => {
-  const a = ARENA.get('mirage')!;
-  const path = trace(a, { x: 46.5, y: 8.5 }, { x: 35.5, y: 30.5 });
-  assert.ok(path.some(q => q.z === 1 && q.y > 18 && q.y < 23));
-  assert.equal(path.at(-1)!.z ?? 0, 0);
-  for (const s of ['A', 'B'] as const) {
-    const approach = trace(a, a.lanes[s].at(-1)!, siteCentre(a, s));
-    const surfaces = approach.map(q => a.cells[Math.floor(q.y) * a.w + Math.floor(q.x)]);
-    assert.ok(surfaces.includes(HIGH));
-    assert.notEqual(surfaces.at(-1), HIGH);
   }
 });
 
