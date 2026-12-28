@@ -5,7 +5,7 @@ import { FALLS, changed, empty, tally, type PlanStats } from '../src/engine/stat
 import { summary } from '../src/engine/summary.ts';
 import { PRESETS } from '../src/engine/types.ts';
 
-const MAP = 'saltmarket', career = () => C.newCareer('Test Five', 'TST', '#1f5fa8', 4), sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
+const MAP = 'dust2', career = () => C.newCareer('Test Five', 'TST', '#1f5fa8', 4), sum = (l: number[]) => l.reduce((a, b) => a + b, 0);
 test('every round of a match is counted once, and the parts add up', () => {
   const c = career(), m = C.buildMatch(c, MAP); m.skip(true); C.finishDay(c, m); const all = Object.values(c.stats), us = m.f.filter((f) => f.team === 0), total = (k: (s: PlanStats) => number) => sum(all.map(k));
   assert.equal(total((s) => s.n), m.log.length); assert.equal(total((s) => s.w), m.score[0]); assert.equal(total((s) => sum(Object.values(s.lost))), m.score[1]);

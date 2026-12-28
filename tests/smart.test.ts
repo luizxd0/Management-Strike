@@ -5,7 +5,7 @@ import { GUNS } from '../src/engine/gear.ts';
 import { ARENA, ARENAS, clear, siteCentre, snap, walkDist } from '../src/engine/maps.ts';
 import { PRESETS, ROLES, STATS, rngFrom, type Player, type Stat } from '../src/engine/types.ts';
 
-const MAP = 'saltmarket', arena = ARENA.get(MAP)!;
+const MAP = 'dust2', arena = ARENA.get(MAP)!;
 const five = (v: number): Player[] => ROLES.map((role, id) => ({ id, nick: '', name: '', country: '', age: 22, role, potential: 90, energy: 100, focus: 'aim', kills: 0, deaths: 0, matches: 0, stats: Object.fromEntries(STATS.map((s) => [s, v])) as Record<Stat, number> }));
 const plan = (name: string, map = MAP) => PRESETS.find((t) => t.id === `${map}:${name}`)!;
 const side = (v: number, map = MAP): Side => ({ name: '', tag: '', color: '', players: five(v), know: 50, buying: 'force', atk: plan('Split A', map), def: plan('Two, one, two', map) });

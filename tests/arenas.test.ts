@@ -4,10 +4,10 @@ import { ARENA, HIGH, layout, pool, problems, siteCentre, trace } from '../src/e
 import { newCareer, parseSave } from '../src/engine/career.ts';
 import { moveReferences } from '../scripts/promote-maps.ts';
 
-test('all seven maps are built in and available to a new club', () => {
+test('all five maps are built in and available to a new club', () => {
   const c = newCareer('Test', 'TST', '#1f5fa8', 5);
   assert.deepEqual(c.custom, []);
-  assert.deepEqual(pool().map(a => a.id), ['saltmarket', 'coldstack', 'oldquarter', 'dust2', 'inferno', 'nuke', 'mirage']);
+  assert.deepEqual(pool().map(a => a.id), ['dust2', 'inferno', 'nuke', 'mirage', 'train']);
   for (const a of pool()) {
     assert.ok(!a.custom);
     assert.deepEqual(problems(a), []);

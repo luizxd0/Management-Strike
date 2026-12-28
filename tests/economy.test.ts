@@ -7,7 +7,7 @@ import { DEFUSE, GUNS, NADE_INFO, PAY } from '../src/engine/gear.ts';
 import * as C from '../src/engine/career.ts';
 
 const c = C.newCareer('Test Five', 'TST', '#1f5fa8', 3);
-const match = (seed = 1, map = 'saltmarket') => { const base = C.practice(c, C.tacticsFor(c, map, 'atk')[0]); for (const s of base.sides) s.buying = 'auto'; return new Match(map, base.sides, rngFrom({ s: seed }), 0); };
+const match = (seed = 1, map = 'dust2') => { const base = C.practice(c, C.tacticsFor(c, map, 'atk')[0]); for (const s of base.sides) s.buying = 'auto'; return new Match(map, base.sides, rngFrom({ s: seed }), 0); };
 const team = (m: Match, t: number) => m.f.filter((f) => f.team === t);
 /** Ends the round on the next tick by removing one side. */
 const wipe = (m: Match, t: number) => { for (const f of team(m, t)) f.hp = 0; m.step(); };
@@ -29,7 +29,7 @@ test('attackers alive at time get nothing', () => {
 });
 function defuse(kit: boolean) {
   const m = match(), d = team(m, 1)[0]; for (const f of m.f) if (f !== d && f.team === 1) f.hp = 0;
-  for (const f of team(m, 0)) { const q = ARENA.get('saltmarket')!.atk; f.hp = f.slot ? 0 : 100; Object.assign(f, { x: q.x, y: q.y }); f.blind = 1e9; }
+  for (const f of team(m, 0)) { const q = ARENA.get('dust2')!.atk; f.hp = f.slot ? 0 : 100; Object.assign(f, { x: q.x, y: q.y }); f.blind = 1e9; }
   const at = { x: Math.floor(d.x) + 0.5, y: Math.floor(d.y) + 0.5 }; Object.assign(d, at); d.kit = kit; d.main = null; d.nades = [];
   Object.assign(m.charge, { state: 'set', ...at, by: null, t: m.t + PAY.loss.length + 35, work: 0 }); m.phase = 'set';
   const from = m.t, was = [d.money, m.f[0].money]; while (m.phase === 'set') m.step();
@@ -43,7 +43,7 @@ test('defusing takes 5 seconds with a kit and 10 without, and pays correctly', (
 test('ammo is spent, reloading throws away the magazine, and limits hold through full matches', () => {
   let reloads = 0, knives = 0, sidearms = 0, walks = 0, picks = 0;
   for (let s = 0; s < 4; s++) {
-    const m = match(s + 1, ['saltmarket', 'coldstack', 'oldquarter', 'saltmarket'][s]), before = new Map<Fighter, { spare: number; hand: unknown; main: unknown }>();
+    const m = match(s + 1, ['dust2', 'inferno', 'mirage', 'dust2'][s]), before = new Map<Fighter, { spare: number; hand: unknown; main: unknown }>();
     while (m.step()) for (const f of m.f) {
       const h = inHand(f), was = before.get(f);
       assert.ok(h.mag >= 0 && h.mag <= h.gun.mag && h.spare >= 0, `${h.gun.name} ${h.mag} ${h.spare}`); assert.ok(f.side && f.money >= 0 && f.money <= PAY.max); assert.ok(!f.helmet || f.armor > 0);
@@ -59,7 +59,7 @@ test('ammo is spent, reloading throws away the magazine, and limits hold through
   assert.ok(reloads > 50 && sidearms > 5 && walks > 100 && picks > 1, JSON.stringify({ reloads, knives, sidearms, walks, picks }));
 });
 test('running is heard in range, walking is not, and a stab from behind kills', () => {
-  const place = () => { const m = match(); for (const f of m.f) if (f.slot) f.hp = 0; const [a, b] = [team(m, 0)[0], team(m, 1)[0]], q = ARENA.get('saltmarket')!.atk; Object.assign(a, { x: q.x, y: q.y }); Object.assign(b, { x: q.x, y: q.y, moving: false }); return { m: m as any, a, b }; };
+  const place = () => { const m = match(); for (const f of m.f) if (f.slot) f.hp = 0; const [a, b] = [team(m, 0)[0], team(m, 1)[0]], q = ARENA.get('dust2')!.atk; Object.assign(a, { x: q.x, y: q.y }); Object.assign(b, { x: q.x, y: q.y, moving: false }); return { m: m as any, a, b }; };
   for (const [quiet, heard] of [[false, true], [true, false]] as const) { const { m, a } = place(); a.moving = true; a.quiet = quiet; m.listen(m.f.filter((f: Fighter) => f.hp > 0)); assert.equal(m.heard[1].has(a), heard); }
   const { m, a, b } = place(); b.ang = Math.PI; a.x = b.x + 1; b.armor = 100; a.target = b; a.facing = 1; a.p.stats.nerve = 200; a.cool = 0; const was = a.money;
   for (let i = 0; i < 6 && b.hp > 0; i++) m.knife(a, b);
@@ -76,20 +76,20 @@ test('the dead drop their gun, a grenade and a kit, and others pick them up', ()
   assert.equal(a.side.gun.id, 'p250'); assert.equal(m.drops[0].held.gun.id, 'glock', 'the old pistol is left behind'); assert.equal(m.drops[0].nade, 'smoke', 'only one smoke each');
 });
 test('eco tactics are used when the team saves, and only then', () => {
-  const c = C.newCareer('Test Five', 'TST', '#1f5fa8', 9), mine = { ...structuredClone(C.tactic(c, 'saltmarket', 'atk', true)), id: 'own:1', name: 'My eco', own: true };
-  assert.ok(C.tacticsFor(c, 'saltmarket', 'atk').every((t) => !t.eco)); assert.ok(C.tacticsFor(c, 'saltmarket', 'def', true).some((t) => t.name === 'Stack A'));
-  c.tactics.push(mine); C.setPlan(c, 'saltmarket', 'atk', 'own:1', true); C.setPlan(c, 'saltmarket', 'def', 'saltmarket:Stack B', true);
-  const kept = C.parseSave(JSON.stringify(c)); assert.equal(C.tactic(kept, 'saltmarket', 'atk', true).name, 'My eco');
+  const c = C.newCareer('Test Five', 'TST', '#1f5fa8', 9), mine = { ...structuredClone(C.tactic(c, 'dust2', 'atk', true)), id: 'own:1', name: 'My eco', own: true };
+  assert.ok(C.tacticsFor(c, 'dust2', 'atk').every((t) => !t.eco)); assert.ok(C.tacticsFor(c, 'dust2', 'def', true).some((t) => t.name === 'Stack A'));
+  c.tactics.push(mine); C.setPlan(c, 'dust2', 'atk', 'own:1', true); C.setPlan(c, 'dust2', 'def', 'dust2:Stack B', true);
+  const kept = C.parseSave(JSON.stringify(c)); assert.equal(C.tactic(kept, 'dust2', 'atk', true).name, 'My eco');
   const seen = new Set<string>();
   for (let i = 0; i < 6; i++) { // several matches, so rare cases such as saved rifles come up
-    const m = C.buildMatch(c, 'saltmarket');
-    while (!m.over) { const { kind } = m.economy[0], side = m.tr === 0 ? 'atk' : 'def', eco = kind === 'Eco' || kind === 'Half buy'; assert.equal(m.sides[0][side].name, eco ? (side === 'atk' ? 'My eco' : 'Stack B') : C.tactic(c, 'saltmarket', side).name, kind); seen.add(String(eco)); m.skip(false); }
+    const m = C.buildMatch(c, 'dust2');
+    while (!m.over) { const { kind } = m.economy[0], side = m.tr === 0 ? 'atk' : 'def', eco = kind === 'Eco' || kind === 'Half buy'; assert.equal(m.sides[0][side].name, eco ? (side === 'atk' ? 'My eco' : 'Stack B') : C.tactic(c, 'dust2', side).name, kind); seen.add(String(eco)); m.skip(false); }
   }
   assert.equal(seen.size, 2);
 });
 test('a flash blinds those who see it, less when turned away, and not through walls', () => {
-  const at = ARENA.get('saltmarket')!.atk, spot = { x: Math.floor(at.x) + 0.5, y: Math.floor(at.y) + 0.5 };
-  const flash = (ang: number, far = false) => { const m = match() as any, e = team(m, 1)[0]; for (const f of m.f) if (f !== e) f.hp = 0; const d = ARENA.get('saltmarket')!.def; Object.assign(e, far ? { x: d.x, y: d.y } : { x: spot.x, y: spot.y + 1 }, { ang }); m.land({ kind: 'flash', to: spot, by: m.f[0], skill: 100 }); return e.blind - m.t; };
+  const at = ARENA.get('dust2')!.atk, spot = { x: Math.floor(at.x) + 0.5, y: Math.floor(at.y) + 0.5 };
+  const flash = (ang: number, far = false) => { const m = match() as any, e = team(m, 1)[0]; for (const f of m.f) if (f !== e) f.hp = 0; const d = ARENA.get('dust2')!.def; Object.assign(e, far ? { x: d.x, y: d.y } : { x: spot.x, y: spot.y + 1 }, { ang }); m.land({ kind: 'flash', to: spot, by: m.f[0], skill: 100 }); return e.blind - m.t; };
   const facing = flash(-Math.PI / 2), away = flash(Math.PI / 2);
   assert.ok(facing > 3 && away > 0 && away < facing / 3, `${facing} ${away}`); assert.ok(flash(0, true) <= 0);
 });

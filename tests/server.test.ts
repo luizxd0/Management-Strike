@@ -42,7 +42,7 @@ test('a career is kept per account, and never overwritten by an older one', asyn
   await copyOfToday(db, d); await copyOfToday(db, d); const kept = readdirSync(join(d, 'backups')); assert.equal(kept.length, 1); const again = base(d); assert.equal(accountStore(again).career(a).rev, 2, 'still there after a restart');
 });
 test('your own maps and their plans come along into a new career', () => {
-  const old = C.newCareer('Old', 'OLD', '#1f5fa8', 5); old.nextId = 70; C.saveMap(old, named(oneFloor('map:9'), 'Yard')); old.tactics.push({ ...structuredClone(C.tacticsFor(old, 'saltmarket', 'atk', false)[0]), id: 't:60', map: 'map:9' }, { ...structuredClone(C.tacticsFor(old, 'saltmarket', 'atk', false)[0]), id: 't:61' });
+  const old = C.newCareer('Old', 'OLD', '#1f5fa8', 5); old.nextId = 70; C.saveMap(old, named(oneFloor('map:9'), 'Yard')); old.tactics.push({ ...structuredClone(C.tacticsFor(old, 'dust2', 'atk', false)[0]), id: 't:60', map: 'map:9' }, { ...structuredClone(C.tacticsFor(old, 'dust2', 'atk', false)[0]), id: 't:61' });
   const c = C.newCareer('New', 'NEW', '#1f5fa8', 6); C.bringMaps(c, old); assert.deepEqual(c.custom.map((m) => m.name), ['Yard']); assert.deepEqual(c.tactics.map((t) => t.id), ['t:60']); assert.ok(c.nextId >= 70); assert.ok(TRAINING.has('map:9')); assert.equal(C.parseSave(JSON.stringify(c)).custom.length, 1); C.deleteMap(c, 'map:9');
 });
 test('a published map waits for an admin, and only an accepted one reaches other players', async () => {
@@ -60,8 +60,8 @@ test('maps are switched off and on, but three always stay', async () => {
   const { ids: [ann], maps: s } = await club('Ann');
   const extra = ARENAS.filter(a => !a.custom).slice(3).map(a => a.id);
   for (const id of extra) s.turn(id, false);
-  assert.throws(() => s.turn('coldstack', false), /At least 3/); const { sent } = s.publish(ann, { key: key(1), map: oneFloor('map:1') }); assert.throws(() => s.turn(1, true), /Accept that map first/); s.decide(1, true, '', sent);
-  s.turn('coldstack', false); assert.deepEqual(s.shared().off.sort(), ['coldstack', ...extra].sort()); assert.throws(() => s.turn(1, false), /At least 3/); s.turn('coldstack', true); s.turn(1, false);
+  assert.throws(() => s.turn('inferno', false), /At least 3/); const { sent } = s.publish(ann, { key: key(1), map: oneFloor('map:1') }); assert.throws(() => s.turn(1, true), /Accept that map first/); s.decide(1, true, '', sent);
+  s.turn('inferno', false); assert.deepEqual(s.shared().off.sort(), ['inferno', ...extra].sort()); assert.throws(() => s.turn(1, false), /At least 3/); s.turn('inferno', true); s.turn(1, false);
   for (const id of extra) s.turn(id, true);
   assert.deepEqual(s.shared(), { off: [], maps: [] }); assert.throws(() => s.turn('nope', false), /gone/);
 });
@@ -79,7 +79,7 @@ test('over the network, everyone gets only what is theirs', async () => {
     const boss = await join('Boss'), ann = await join('Ann'); assert.equal((await call('me', undefined, boss)).out.user.admin, true); assert.deepEqual([(await call('me', undefined, ann)).out.user.name, (await call('me')).out.first], ['Ann', false]);
     const { id } = (await call('me', undefined, ann)).out.user, c = C.newCareer('Harbour', 'HBR', '#1f5fa8', 5); assert.deepEqual((await call('career?rev=0&mark=a', pack(c), ann)).out, { rev: 1 }); assert.equal((await call('career?rev=0&mark=a', pack(c), ann)).code, 409); assert.equal((await call('career', undefined, ann)).out.career, JSON.stringify(c)); assert.equal((await call('career', undefined, boss)).out.career, null);
     const s = (await call('maps/publish', { key: key(1), map: oneFloor('map:1') }, ann)).out; assert.equal(s.state, 'waiting'); assert.equal((await call('maps', undefined, ann)).out.mine.length, 1); assert.ok(!('waiting' in (await call('maps', undefined, ann)).out)); assert.deepEqual([(await call('maps', undefined, boss)).out.waiting, (await call('maps', undefined, boss)).out.mine], [1, []]);
-    for (const [p, b] of [['admin/maps'], ['admin/players'], ['admin/decide', { id: 1, accept: true, mark: s.sent }], ['admin/turn', { id: 'coldstack', on: false }], ['admin/player', { id, admin: true }], ['admin/password', { id }]] as [string, object?][]) assert.equal((await call(p, b, ann)).code, 403, p);
+    for (const [p, b] of [['admin/maps'], ['admin/players'], ['admin/decide', { id: 1, accept: true, mark: s.sent }], ['admin/turn', { id: 'inferno', on: false }], ['admin/player', { id, admin: true }], ['admin/password', { id }]] as [string, object?][]) assert.equal((await call(p, b, ann)).code, 403, p);
     assert.equal((await call('admin/decide', { id: 1, accept: true, mark: s.sent }, boss)).out.rows[0].state, 'accepted'); assert.equal((await call('maps', undefined, ann)).out.maps[0].by, 'Ann'); assert.equal((await call('admin/player', { id, admin: true }, boss)).code, 200); assert.equal((await call('admin/maps', undefined, ann)).code, 200);
     // Another website cannot do anything in your name.
     assert.equal((await call('account/logout', {}, ann, { origin: 'http://evil.example' })).code, 403); assert.equal((await call('account/logout', {}, ann, { origin: 'null' })).code, 403); assert.equal((await call('maps/publish', '{}', ann, { 'content-type': 'text/plain' })).code, 415); assert.equal((await call('maps/withdraw', '{', ann, { origin: `http://${host}` })).code, 400);
@@ -93,8 +93,8 @@ test('over the network, everyone gets only what is theirs', async () => {
 test('matches use accepted maps. Your own are for training, unless yours is the accepted one', () => {
   const c = C.newCareer('Test', 'TST', '#1f5fa8', 5), mine = named(oneFloor('map:1'), 'Yard'), builtins = ARENAS.filter(a => !a.custom).map(a => a.id), ids = () => pool().filter(a => a.custom).map(a => a.id), share = (d: ArenaDef, n: number) => ({ ...bare(d), id: `pub:${n}`, by: 'Else', mark: mark(d) });
   C.saveMap(c, mine); assert.deepEqual(ids(), []); assert.ok(ARENA.has('map:1') && TRAINING.has('map:1'));
-  C.setShared({ off: ['coldstack'], maps: [share(twoFloors('x'), 1)] }); C.syncMaps(c); assert.deepEqual(pool().map((a) => a.id).sort(), [...builtins.filter(id => id !== 'coldstack'), 'pub:1'].sort()); assert.ok(ARENA.has('coldstack'), 'still there to train on');
-  c.practice = 'coldstack'; C.syncMaps(c); assert.notEqual(c.practice, 'coldstack'); const drawn = new Set<string>(); for (let i = 0; i < 40; i++) drawn.add(C.draftMap(c, 'saltmarket').map); assert.ok(!drawn.has('coldstack') && !drawn.has('map:1') && drawn.size > 0, [...drawn].join());
+  C.setShared({ off: ['inferno'], maps: [share(twoFloors('x'), 1)] }); C.syncMaps(c); assert.deepEqual(pool().map((a) => a.id).sort(), [...builtins.filter(id => id !== 'inferno'), 'pub:1'].sort()); assert.ok(ARENA.has('inferno'), 'still there to train on');
+  c.practice = 'inferno'; C.syncMaps(c); assert.notEqual(c.practice, 'inferno'); const drawn = new Set<string>(); for (let i = 0; i < 40; i++) drawn.add(C.draftMap(c, 'dust2').map); assert.ok(!drawn.has('inferno') && !drawn.has('map:1') && drawn.size > 0, [...drawn].join());
   const m = C.buildMatch(c, 'pub:1'); m.skip(true); assert.ok(m.over);
   // Accepted just as it is, your own map is the one in matches, with the tactics you drew for it. Once you change it, the accepted version plays on.
   c.custom[0].pub = 2; C.setShared({ off: [], maps: [share(mine, 2)] }); C.syncMaps(c); assert.deepEqual(ids(), ['map:1']); assert.ok(!ARENA.has('pub:2')); C.saveMap(c, { ...c.custom[0], about: 'New.' }); assert.deepEqual(ids(), ['pub:2']); assert.ok(TRAINING.has('map:1')); assert.equal(C.parseSave(JSON.stringify(c)).custom[0].pub, 2);

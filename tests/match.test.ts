@@ -17,7 +17,7 @@ test('every tactic point on every map is walkable from both spawns', () => {
   }
 });
 test('the same seed gives the same match', () => {
-  const play = () => { const m = buildMatch(newCareer('Test', 'TST', '#1f5fa8', 5), 'coldstack'); m.skip(true); return JSON.stringify([m.score, m.log]); };
+  const play = () => { const m = buildMatch(newCareer('Test', 'TST', '#1f5fa8', 5), 'inferno'); m.skip(true); return JSON.stringify([m.score, m.log]); };
   assert.equal(play(), play());
 });
 // Statistical checks use separate processes, a few at a time.

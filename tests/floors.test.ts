@@ -17,8 +17,8 @@ const put = (k: PropKind, x: number, y: number, a = 0, z?: number): Prop => ({ k
 
 test('the starting maps are ready to play', () => { for (const d of [oneFloor('map:1'), tunnel, threeFloors('map:1')]) { assert.deepEqual(problems(d), []); assert.ok(isArenaDef(JSON.parse(JSON.stringify(d)))); } });
 test('spots chosen by hand stay while they fit the map, and are worked out again when they do not', () => {
-  const old = ARENA.get('coldstack')!, { open: _, ...rest } = structuredClone(old), d: ArenaDef = { ...rest, tuned: true }, crate = { ...d, props: [put('smallcrate', 20.5, 5.5)] };
-  assert.deepEqual(layout(crate).holds, old.holds); const walled = { ...d, cells: [...d.cells].map((v, i) => (i % 64 === 40 && Math.floor(i / 64) === 12 ? WALL : v)).join('') }, next = layout(walled);
+  const old = ARENA.get('inferno')!, { open: _, ...rest } = structuredClone(old), d: ArenaDef = { ...rest, tuned: true }, crate = { ...d, props: [...(d.props ?? []), put('smallcrate', 20.5, 5.5)] };
+  assert.deepEqual(layout(crate).holds, old.holds); const walled = { ...d, cells: [...d.cells].map((v, i) => (i === Math.floor(old.holds.A[0].y) * old.w + Math.floor(old.holds.A[0].x) ? WALL : v)).join('') }, next = layout(walled);
   assert.equal(next.tuned, undefined); assert.notDeepEqual(next.holds, old.holds); assert.deepEqual(problems(next), []);
 });
 test('floors only meet at the stairs', () => {

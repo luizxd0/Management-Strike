@@ -2,6 +2,7 @@
 import dust2 from './arenas/dust2.json' with { type: 'json' };
 import inferno from './arenas/inferno.json' with { type: 'json' };
 import nuke from './arenas/nuke.json' with { type: 'json' };
+import train from './arenas/train.json' with { type: 'json' };
 import mirage from './arenas/mirage.json' with { type: 'json' };
 import { PROP, PROPS, doorway, footprint, type Prop } from './props.ts';
 /** The usual map size. A map can bring its own, up to the largest. */
@@ -29,7 +30,6 @@ export interface Arena extends ArenaDef { w: number; h: number; open: Uint8Array
   /** How high each cell lies, from 0 to 1, and the edges nobody can walk across, one bit for each neighbour. Null on level maps. */ readonly rise: Float32Array | null; readonly block: Uint8Array | null;
   /** The tops of boxes that players jump onto, half as high as high ground. Null on maps where nobody jumps up or down. */ readonly climb: Uint8Array | null;
   /** Doors that start each round closed. */ readonly doors: { p: Prop; z: number; cells: number[] }[] }
-const p = (x: number, y: number): Pt => ({ x, y });
 /** Where low ground runs on underneath high ground, and the walls it passes on the way in: a wall up to three cells thick may stand over the way in. `may` names more walls that could have a way underneath. */
 export function passages(d: Pick<ArenaDef, 'w' | 'cells' | 'under'>, may = (_: number) => false): { mouths: Set<number>; walls: Set<number> } {
   const w = d.w ?? MW, mouths = new Set<number>(), walls = new Set<number>(), u = d.under; if (!u?.includes(FLOOR)) return { mouths, walls };
@@ -112,47 +112,12 @@ export const ledge = (a: Arena, c: number, dx: number, dy: number) => !!a.block 
 export const withDoors = (a: Arena): Arena => { const { see, link, lift, deck, floors, rise, block, climb, doors } = a; return doors.length ? hidden({ ...a }, { see: see.slice(), link, lift, deck, floors, rise, block, climb, doors }) : a; };
 export const setDoor = (a: Arena, i: number, open: boolean) => { for (const c of a.doors[i].cells) a.see[c] = +open; };
 
-function arena(base: Omit<ArenaDef, 'cells'> & { cover: Rect[] }, carve: Rect[]): Arena {
-  const cells = new Uint8Array(MW * MH), { cover, ...rest } = base;
-  const fill = ([x, y, w, h]: Rect, v: number) => {
-    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (i > 0 && j > 0 && i < MW - 1 && j < MH - 1) cells[j * MW + i] = v;
-  };
-  carve.forEach((r) => fill(r, 1)); cover.forEach((r) => fill(r, 2));
-  return build({ ...rest, cells: cells.join('') });
-}
-
 const N8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.42], [1, -1, 1.42], [-1, 1, 1.42], [-1, -1, 1.42]];
 const snaps = new Map<string, Pt>(), fields = new Map<string, Float32Array>();
 /** The next cell along the way for each distance field, filled in as it is needed. */
 const steps = new WeakMap<Float32Array, Int16Array>();
 let lastArena: Arena | null = null, byCell: (Float32Array | undefined)[] = [];
-export const ARENAS: Arena[] = [
-  arena({
-    id: 'saltmarket', name: 'Saltmarket', about: 'A long open street, a covered bazaar and a courtyard between them.', theme: 'desert',
-    cover: [[30, 33, 2, 2], [45, 35, 3, 1], [24, 32, 2, 2], [9, 30, 2, 2], [13, 34, 2, 1], [23, 8, 2, 2], [27, 10, 2, 1], [40, 4, 3, 2], [34, 20, 3, 3], [48, 7, 2, 1]],
-    sites: { A: [5, 27, 8, 7], B: [20, 5, 8, 7] }, atk: p(57, 20), def: p(8, 14),
-    lanes: { A: [p(56, 30), p(40, 34), p(20, 34)], M: [p(46, 22), p(38, 24), p(32, 24)], B: [p(56, 8), p(44, 6), p(33, 5)] },
-    holds: { A: [p(8, 30), p(14, 26), p(5, 35), p(9, 22)], M: [p(30, 15), p(20, 22), p(24, 21)], B: [p(19, 13), p(28, 13), p(20, 4), p(16, 9)] },
-    labels: [['Salt Road', 38, 36.4], ['Bazaar', 46, 3.9], ['Courtyard', 31.5, 26.2], ['Customs', 9, 11.5]],
-  }, [[52, 16, 10, 9], [54, 24, 5, 10], [14, 32, 46, 5], [3, 25, 14, 12], [54, 3, 5, 14], [26, 3, 32, 5], [18, 3, 13, 12], [40, 20, 13, 4], [28, 17, 13, 10], [27, 14, 4, 4], [30, 26, 4, 7], [16, 20, 13, 4], [13, 16, 5, 6], [3, 10, 12, 10], [6, 19, 5, 7], [14, 8, 5, 4]]),
-  arena({
-    id: 'coldstack', name: 'Coldstack', about: 'Two sites back to back. Counter-Terrorists rotate fast, so smokes and timing decide it.', theme: 'plant',
-    cover: [[37, 10, 3, 3], [33, 12, 1, 2], [41, 7, 2, 1], [38, 27, 3, 3], [34, 30, 2, 2], [42, 32, 2, 1], [16, 18, 2, 2], [18, 5, 2, 1], [18, 34, 2, 2], [26, 17, 2, 2]],
-    sites: { A: [34, 8, 8, 7], B: [36, 25, 8, 7] }, atk: p(6, 20), def: p(57, 19),
-    lanes: { A: [p(6, 6), p(20, 4), p(29, 6)], M: [p(14, 20), p(23, 20), p(27, 14)], B: [p(6, 30), p(16, 33), p(30, 34)] },
-    holds: { A: [p(40, 12), p(39, 17), p(31, 3), p(47, 14)], M: [p(39, 25), p(39, 17), p(38, 21)], B: [p(37, 26), p(45, 33), p(41, 30), p(45, 28)] },
-    labels: [['Gantry', 14, 3.9], ['Pump Hall', 18, 21.4], ['Drain', 11, 36.4], ['Control', 56.5, 14.5]],
-  }, [[2, 14, 9, 12], [4, 3, 5, 12], [8, 3, 24, 5], [30, 6, 15, 12], [10, 17, 16, 5], [24, 12, 7, 15], [28, 23, 6, 4], [4, 25, 5, 11], [4, 32, 29, 5], [32, 22, 15, 13], [36, 17, 4, 6], [51, 13, 11, 13], [44, 12, 8, 4], [46, 23, 6, 4]]),
-  arena({
-    id: 'oldquarter', name: 'Old Quarter', about: 'A costly narrow street, or a slower way round through houses and gardens.', theme: 'village',
-    cover: [[14, 31, 3, 2], [20, 34, 2, 2], [44, 8, 3, 2], [39, 9, 1, 2], [42, 24, 1, 2], [32, 33, 2, 1], [55, 18, 2, 2], [25, 7, 2, 2], [9, 19, 1, 2]],
-    sites: { A: [8, 28, 8, 7], B: [40, 5, 8, 7] }, atk: p(56, 33), def: p(9, 9),
-    lanes: { A: [p(46, 33), p(36, 32), p(27, 33)], M: [p(41, 28), p(40, 21), p(29, 21)], B: [p(57, 26), p(57, 14), p(53, 8)] },
-    holds: { A: [p(13, 30), p(19, 31), p(12, 29), p(9, 22)], M: [p(27, 20), p(30, 20), p(24, 24)], B: [p(37, 8), p(38, 8), p(40, 4), p(40, 7)] },
-    labels: [['Main Street', 38, 36.2], ['Gardens', 56.5, 11.5], ['Houses', 31, 19], ['Chapel', 10, 5.5]],
-  }, [[50, 29, 11, 9], [24, 31, 27, 4], [5, 26, 20, 11], [36, 3, 15, 11], [54, 8, 5, 22], [50, 6, 9, 4], [40, 13, 4, 19], [24, 20, 17, 3], [20, 20, 5, 7], [4, 4, 12, 12], [7, 15, 4, 12], [15, 6, 22, 4], [15, 12, 5, 11]]),
-  ...[dust2, inferno, nuke, mirage].map(d => build(d as ArenaDef)),
-];
+export const ARENAS: Arena[] = [dust2, inferno, nuke, mirage, train].map(d => build(d as ArenaDef));
 export const ARENA = new Map(ARENAS.map((a) => [a.id, a]));
 /** Maps that can be trained on, but are not played in matches. */
 export const TRAINING = new Set<string>();

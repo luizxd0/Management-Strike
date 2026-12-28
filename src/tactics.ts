@@ -12,7 +12,7 @@ import { History, btn, cellAt, choose, h, head, shape, toast, type Ctx, type Kid
 
 export const SLOT_COLORS = ['#ff5a3c', '#3f9dff', '#4fd07a', '#c77dff', '#ffb02e'];
 type Pick = { kind: 'point' | 'nade'; i: number } | null;
-let map = 'saltmarket', side: 'atk' | 'def' = 'atk', slot = 0, open = '', tool: 'route' | Nade | `hold${Lane}` = 'route', floor = 0, pick: Pick = null, testing = false, eco = false, view: 'edit' | 'stats' = 'edit';
+let map = ARENAS[0].id, side: 'atk' | 'def' = 'atk', slot = 0, open = '', tool: 'route' | Nade | `hold${Lane}` = 'route', floor = 0, pick: Pick = null, testing = false, eco = false, view: 'edit' | 'stats' = 'edit';
 /** Opens the next visit to this screen on the numbers for one map. */
 const HOLD: Record<Lane, [name: string, color: string]> = { A: ['Hold A', '#ff5a3c'], M: ['Hold middle', '#ffd25a'], B: ['Hold B', '#3f9dff'] };
 export function showStats(id: string) { map = id; view = 'stats'; open = ''; pick = null; }

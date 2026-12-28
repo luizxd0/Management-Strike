@@ -5,7 +5,7 @@ import { AUTO, autoPick, expected, lean, learn, rating, type Form, type Notes } 
 import { PRESETS, rngFrom } from '../src/engine/types.ts';
 import type { Match, Round } from '../src/engine/match.ts';
 
-const MAP = 'saltmarket', career = () => C.newCareer('Test Five', 'TST', '#1f5fa8', 4);
+const MAP = 'dust2', career = () => C.newCareer('Test Five', 'TST', '#1f5fa8', 4);
 const blank = () => C.buildMatch(career(), MAP);
 const plans = (side: 'atk' | 'def') => PRESETS.filter((t) => t.map === MAP && t.side === side && !t.eco);
 const picks = (side: 'atk' | 'def', form: Record<string, Form>, m: Match = blank(), notes?: Notes) => { const r = rngFrom({ s: 7 }), n: Record<string, number> = {}; for (let i = 0; i < 2000; i++) { const { plan } = autoPick(r, plans(side), form, m, notes); n[plan.name] = (n[plan.name] ?? 0) + 1 / 2000; } return n; };

@@ -17,7 +17,7 @@ test('a new manager starts in the Neighborhood, below Tier 4', () => {
   for (const seed of [1, 2, 3]) { const c = newCareer('Test Five', 'TST', '#1f5fa8', seed), mean = (d: number) => c.teams.filter((t) => t.div === d).reduce((n, t) => n + strength(c, t), 0) / 8; assert.equal(TIERS[mine(c).div], 'Neighborhood'); assert.ok(mean(5) < mean(4) - 4, 'the opponents there are weaker'); assert.ok(c.free.filter((i) => !blocked(c, i)).length >= 5, 'there is someone to sign'); }
 });
 test('careers from before the Neighborhood keep their tier and get eight new teams below', () => {
-  const c = newCareer('Test Five', 'TST', '#1f5fa8', 11); while (c.day < 9) { const g = myGame(c); if (g) { const m = buildMatch(c, 'coldstack'); m.skip(true); finishDay(c, m); } else finishDay(c, null); }
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 11); while (c.day < 9) { const g = myGame(c); if (g) { const m = buildMatch(c, 'inferno'); m.skip(true); finishDay(c, m); } else finishDay(c, null); }
   // Taken back to the older shape: 40 teams, yours in Tier 4, and a cup without beginners.
   const old = JSON.parse(JSON.stringify(c)) as Career, gone = old.teams.splice(40), me = old.teams[39]; for (const t of gone) for (const i of t.ids) delete old.players[i]; old.me = 39; me.name = 'Old Club';
   for (const d of old.days) d.games = d.kind === 'league' ? d.games.filter((g) => g.a < 40) : d.games.filter((g) => g.a < 40 && g.b < 40);
@@ -28,10 +28,10 @@ test('careers from before the Neighborhood keep their tier and get eight new tea
   assert.equal(parseSave(JSON.stringify(now)).teams.length, 48, 'only once');
 });
 test('your spots for holding A, the middle and B change your ready-made plans, and only yours', () => {
-  const c = newCareer('Test Five', 'TST', '#1f5fa8', 3), at = { x: 40.5, y: 14.5 }, id = 'coldstack:Two, one, two', of = () => tacticsFor(c, 'coldstack', 'def').find((t) => t.id === id)!, usual = structuredClone(of().paths);
-  setHold(c, 'coldstack', 'A', [at]); assert.deepEqual(of().paths[0][0], at); assert.deepEqual(of().paths[2], usual[0], 'the next player takes the first spot worked out for the map'); assert.deepEqual(PRESETS.find((t) => t.id === id)!.paths, usual, 'opponents keep the usual ones');
-  const again = parseSave(JSON.stringify(c)); assert.deepEqual(again.holds, { coldstack: { A: [at] } }); const m = buildMatch(again, 'coldstack'); m.skip(true); assert.ok(m.over);
-  setHold(c, 'coldstack', 'A', []); assert.deepEqual(of().paths, usual); assert.deepEqual(c.holds, {});
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 3), at = { x: 65.5, y: 23.5 }, id = 'inferno:Two, one, two', of = () => tacticsFor(c, 'inferno', 'def').find((t) => t.id === id)!, usual = structuredClone(of().paths);
+  setHold(c, 'inferno', 'A', [at]); assert.deepEqual(of().paths[0][0], at); assert.deepEqual(of().paths[2], usual[0], 'the next player takes the first spot worked out for the map'); assert.deepEqual(PRESETS.find((t) => t.id === id)!.paths, usual, 'opponents keep the usual ones');
+  const again = parseSave(JSON.stringify(c)); assert.deepEqual(again.holds, { inferno: { A: [at] } }); const m = buildMatch(again, 'inferno'); m.skip(true); assert.ok(m.over);
+  setHold(c, 'inferno', 'A', []); assert.deepEqual(of().paths, usual); assert.deepEqual(c.holds, {});
 });
 test('three full seasons run cleanly', () => {
   let c = newCareer('Test Five', 'TST', '#1f5fa8', 42);
@@ -39,7 +39,7 @@ test('three full seasons run cleanly', () => {
   assert.equal(c.days.length, 20);
   const start = squad(c, mine(c)).reduce((n, p) => n + overall(p), 0);
   while (c.season < 4) {
-    if (myGame(c)) { const { map, theirBan } = draftMap(c, 'coldstack'); assert.ok(map !== 'coldstack' && map !== theirBan); const m = buildMatch(c, map); m.skip(true); assert.ok(m.over); finishDay(c, m); } else finishDay(c, null);
+    if (myGame(c)) { const { map, theirBan } = draftMap(c, 'inferno'); assert.ok(map !== 'inferno' && map !== theirBan); const m = buildMatch(c, map); m.skip(true); assert.ok(m.over); finishDay(c, m); } else finishDay(c, null);
     healthy(c);
     if (c.day === 0) console.log(`season ${c.season - 1} done, now ${TIERS[mine(c).div]}, money ${mine(c).money}. ${c.news[0].text}`);
     c = parseSave(JSON.stringify(c)); // a reload at any point must be safe
@@ -91,11 +91,11 @@ test('best five fields the strongest, and those already playing keep their numbe
   c.players[id].energy = 20; assert.ok(ready(c.players[id]) < overall(c.players[id]));
 });
 test('saves from before a map was added, or after one was removed, still play', () => {
-  const c = newCareer('Test Five', 'TST', '#1f5fa8', 4), old = JSON.parse(JSON.stringify(c)); delete old.plan.oldquarter; for (const t of old.teams) { delete t.maps.oldquarter; t.maps.gone = 60; }
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 4), old = JSON.parse(JSON.stringify(c)); delete old.plan.mirage; for (const t of old.teams) { delete t.maps.mirage; t.maps.gone = 60; }
   old.practice = 'gone'; old.plan.gone = { atk: 'own:9', def: 'gone:Lean A' }; old.notes['3:gone'] = [4, 2, 6, 1]; old.form['gone:Rush A'] = { n: 5, w: 2, e: 2, s: 1 };
   old.tactics.push({ id: 'own:9', name: 'Mine', own: true, map: 'gone', side: 'atk', site: 'A', tempo: 'normal', nades: [], paths: Array.from({ length: 5 }, () => [{ x: 9, y: 9 }]) });
-  const kept = parseSave(JSON.stringify(old)); assert.equal(kept.practice, 'saltmarket'); assert.ok(kept.teams.every((t) => t.maps.oldquarter >= 20));
-  while (!myGame(kept)) finishDay(kept, null); const { map, theirBan } = draftMap(kept, 'saltmarket'); assert.equal(new Set(['saltmarket', map, theirBan]).size, 3);
+  const kept = parseSave(JSON.stringify(old)); assert.equal(kept.practice, 'dust2'); assert.ok(kept.teams.every((t) => t.maps.mirage >= 20));
+  while (!myGame(kept)) finishDay(kept, null); const { map, theirBan } = draftMap(kept, 'dust2'); assert.equal(new Set(['dust2', map, theirBan]).size, 3);
   for (const id of [map, theirBan]) assert.ok(pool().some(a => a.id === id));
-  const m = buildMatch(kept, 'oldquarter'); m.skip(true); assert.ok(m.over); finishDay(kept, m);
+  const m = buildMatch(kept, 'mirage'); m.skip(true); assert.ok(m.over); finishDay(kept, m);
 });
