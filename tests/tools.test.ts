@@ -37,7 +37,7 @@ test('a custom map can be added, played, edited, saved and deleted', () => {
   c = C.parseSave(JSON.stringify(c)); assert.ok(ARENA.has('map:1'), 'survives a reload');
   C.saveMap(c, { ...d, cells: '0'.repeat(d.cells.length) }, true); assert.ok(!ARENA.has('map:1'), 'a broken map stays out of matches');
   C.saveMap(c, d, false); assert.ok(!ARENA.has('map:1'), 'switched off');
-  C.deleteMap(c, 'map:1'); assert.equal(c.tactics.length, 0); assert.equal(ARENAS.length, 6);
+  C.deleteMap(c, 'map:1'); assert.equal(c.tactics.length, 0); assert.equal(ARENAS.length, 3);
 });
 test('map problems are explained', () => {
   const d = copyOf('saltmarket');

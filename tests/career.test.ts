@@ -69,7 +69,11 @@ test('best five fields the strongest, and those already playing keep their numbe
   assert.ok(bestFive(c)); assert.deepEqual(me.ids, [before[0], before[1], id, before[3], before[4], weak]); assert.equal(bestFive(c), false);
   c.players[id].energy = 20; assert.ok(ready(c.players[id]) < overall(c.players[id]));
 });
-test('a save from before a map was added can play it', () => {
-  const c = newCareer('Test Five', 'TST', '#1f5fa8', 4), old = JSON.parse(JSON.stringify(c)); delete old.plan.sandgate; for (const t of old.teams) delete t.maps.sandgate;
-  const kept = parseSave(JSON.stringify(old)); assert.ok(kept.teams.every((t) => t.maps.sandgate >= 20)); const m = buildMatch(kept, 'sandgate'); m.skip(true); assert.ok(m.over); finishDay(kept, m);
+test('saves from before a map was added, or after one was removed, still play', () => {
+  const c = newCareer('Test Five', 'TST', '#1f5fa8', 4), old = JSON.parse(JSON.stringify(c)); delete old.plan.oldquarter; for (const t of old.teams) { delete t.maps.oldquarter; t.maps.gone = 60; }
+  old.practice = 'gone'; old.plan.gone = { atk: 'own:9', def: 'gone:Lean A' }; old.notes['3:gone'] = [4, 2, 6, 1]; old.form['gone:Rush A'] = { n: 5, w: 2, e: 2, s: 1 };
+  old.tactics.push({ id: 'own:9', name: 'Mine', own: true, map: 'gone', side: 'atk', site: 'A', tempo: 'normal', nades: [], paths: Array.from({ length: 5 }, () => [{ x: 9, y: 9 }]) });
+  const kept = parseSave(JSON.stringify(old)); assert.equal(kept.practice, 'saltmarket'); assert.ok(kept.teams.every((t) => t.maps.oldquarter >= 20));
+  while (!myGame(kept)) finishDay(kept, null); const { map, theirBan } = draftMap(kept, 'saltmarket'); assert.deepEqual([map, theirBan].sort(), ['coldstack', 'oldquarter']);
+  const m = buildMatch(kept, 'oldquarter'); m.skip(true); assert.ok(m.over); finishDay(kept, m);
 });

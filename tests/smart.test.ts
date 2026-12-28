@@ -39,7 +39,7 @@ test('better players get out of sight when a reload starts in view of an enemy',
   const exposed = (v: number) => {
     let open = 0, all = 0;
     for (let i = 0; i < 140; i++) {
-      const m = match(v, i * 31 + 1, ARENAS[i % 4].id), from = new Map<Fighter, boolean>(), seen = (f: Fighter) => m.f.some((e) => e.team !== f.team && e.hp > 0 && Math.hypot(e.x - f.x, e.y - f.y) < 24 && clear(m.arena, e, f));
+      const m = match(v, i * 31 + 1, ARENAS[i % ARENAS.length].id), from = new Map<Fighter, boolean>(), seen = (f: Fighter) => m.f.some((e) => e.team !== f.team && e.hp > 0 && Math.hypot(e.x - f.x, e.y - f.y) < 24 && clear(m.arena, e, f));
       while (m.phase !== 'end') { m.step(); for (const f of m.f) { if (!f.reload || f.hp <= 0) { from.delete(f); continue; } const now = seen(f); if (!from.has(f)) from.set(f, now); if (from.get(f)) { all++; open += +now; } } }
     }
     return open / all;

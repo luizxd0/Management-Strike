@@ -81,7 +81,7 @@ function clubPage(): Kid {
 // --- Match day --------------------------------------------------------------------
 function prematch() {
   const me = C.mine(c), them = C.foe(c, C.myGame(c)!);
-  app.replaceChildren(h('main', { class: 'wide' }, head(`${me.name} against ${them.name}`, 'Ban one map. They ban one too, and the match is drawn from the rest.', btn('Back', () => show('Office'))),
+  app.replaceChildren(h('main', { class: 'wide' }, head(`${me.name} against ${them.name}`, `Ban one map. They ban one too, and ${ARENAS.length > 3 ? 'the match is drawn from the rest' : 'you play on the one that is left'}.`, btn('Back', () => show('Office'))),
     h('div', { class: 'maps' }, ARENAS.map((a) => { const i = h('canvas', { width: 480, height: 300 }); i.getContext('2d')!.drawImage(mapImage(a), 0, 0, 480, 300); return btn([i, h('b', {}, `Ban ${a.name}`), h('small', {}, `You know it ${Math.round(me.maps[a.id])}, they know it ${Math.round(them.maps[a.id])}`), h('small', {}, a.about)], () => { const r = C.draftMap(c, a.id); save(); ready(r.map, r.theirBan); }); }))));
 }
 const PLANS: [side: 'atk' | 'def', eco: boolean, label: string][] = [['atk', false, 'Attack'], ['def', false, 'Defence'], ['atk', true, 'Eco attack'], ['def', true, 'Eco defence']];

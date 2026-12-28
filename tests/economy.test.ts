@@ -43,7 +43,7 @@ test('defusing takes 5 seconds with a kit and 10 without, and pays correctly', (
 test('ammo is spent, reloading throws away the magazine, and limits hold through full matches', () => {
   let reloads = 0, knives = 0, sidearms = 0, walks = 0, picks = 0;
   for (let s = 0; s < 4; s++) {
-    const m = match(s + 1, ['saltmarket', 'coldstack', 'oldquarter', 'freightyard'][s]), before = new Map<Fighter, { spare: number; hand: unknown; main: unknown }>();
+    const m = match(s + 1, ['saltmarket', 'coldstack', 'oldquarter', 'saltmarket'][s]), before = new Map<Fighter, { spare: number; hand: unknown; main: unknown }>();
     while (m.step()) for (const f of m.f) {
       const h = inHand(f), was = before.get(f);
       assert.ok(h.mag >= 0 && h.mag <= h.gun.mag && h.spare >= 0, `${h.gun.name} ${h.mag} ${h.spare}`); assert.ok(f.side && f.money >= 0 && f.money <= PAY.max); assert.ok(!f.helmet || f.armor > 0);
