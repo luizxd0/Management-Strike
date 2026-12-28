@@ -1,11 +1,12 @@
 // Browser check: node shot.mjs <url> <output folder>. Plays through the main screens and saves pictures.
 import { chromium } from 'playwright-core';
+if (new URL(process.argv[2]).port === '4320') { console.error('This creates a test account. Use a server with a data folder of its own: node serve.mjs dist 4330 data-dev'); process.exit(1); }
 const [url, out] = process.argv.slice(2), b = await chromium.launch({ channel: 'msedge' });
 const p = await b.newPage({ viewport: { width: 1600, height: 960 } }), errors = [];
 p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && errors.push(m.text())); p.on('dialog', (d) => d.accept());
 const shot = (n) => p.screenshot({ path: `${out}/${n}.png` }), click = (name) => p.getByRole('button', { name, exact: true }).first().click();
 const spot = async (fx, fy, tx, ty) => { const r = await p.locator('.stage canvas, .table2 > canvas').first().boundingBox(); await p.mouse.move(r.x + r.width * fx, r.y + r.height * fy); await p.mouse.down(); if (tx) await p.mouse.move(r.x + r.width * tx, r.y + r.height * ty, { steps: 6 }); await p.mouse.up(); };
-await p.goto(url); await p.fill('#n', 'Harbour Five'); await p.fill('#t', 'HBR'); await shot('n0-start'); await click('Start a new career'); await shot('n1-office');
+await p.goto(url); await shot('n0-account'); await click('Create account'); await p.fill('#who', `test-${Date.now().toString(36)}`); await p.fill('#word', 'a password for tests'); await click('Create my account'); await p.locator('#n').waitFor(); await p.fill('#n', 'Harbour Five'); await p.fill('#t', 'HBR'); await shot('n0-start'); await click('Start a new career'); await shot('n1-office');
 for (const n of ['Squad', 'Market', 'Armoury', 'Season', 'Club']) { await click(n); await shot('n2-' + n.toLowerCase()); }
 await click('Tactics'); await click('New'); for (const q of [[0.86, 0.75], [0.6, 0.85], [0.35, 0.87]]) await spot(...q); await click('Smoke'); await spot(0.17, 0.75); await click('Molotov'); await spot(0.12, 0.8); await shot('n3-tactic');
 await click('Undo'); await click('Redo'); await click('Test run'); await p.waitForTimeout(3500); await shot('n4-testrun'); await click('Stop test'); await click('Use this plan');

@@ -10,38 +10,64 @@ import { fitMap, mapImage } from './mapart.ts';
 import { Scene } from './scene.ts';
 import { planCanvas, tacticsPage } from './tactics.ts';
 import { mapsPage } from './mappage.ts';
-import { loadShared } from './community.ts';
+import { desk, loadShared } from './community.ts';
+import { accountCard, doorPage, forgetMe, me, signOut, whoami } from './account.ts';
+import { adminAgain, adminPage } from './admin.ts';
+import * as cloud from './cloud.ts';
+import { net } from './net.ts';
 import { btn, choose, h, head, money, shape, toast, type Ctx, type Kid } from './ui.ts';
 import { badge, face, flag, teamName } from './parts.ts';
 import { squadPage } from './squad.ts';
 import { marketPage } from './market.ts';
 import { reportPage } from './report.ts';
 
-// Careers from before the game was renamed are still found under the old key.
-const app = document.getElementById('app')!, KEY = 'management-strike', OLD_KEY = 'eco-round';
+const app = document.getElementById('app')!;
 let c: C.Career, page = 'Office';
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch { toast('This browser could not save your career. Export it from Club.'); } };
-const load = () => { try { const s = localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY); return s ? C.parseSave(s) : null; } catch { return null; } };
+const save = () => cloud.keep(c), note = h('p', { class: 'unsaved', role: 'status' });
+cloud.cloud.changed = () => { note.textContent = cloud.cloud.trouble; };
 
 // --- Start -----------------------------------------------------------------------
-function gate() {
-  const old = load(), name = h('input', { id: 'n', maxlength: 22, required: true, placeholder: 'Your team name' }), tag = h('input', { id: 't', maxlength: 4, required: true, placeholder: 'TAG' }), color = h('input', { id: 'c', type: 'color', value: '#1f5fa8' });
-  app.replaceChildren(h('div', { class: 'gate' }, h('div', { class: 'card' }, h('h1', {}, 'Management Strike'), h('p', {}, `Build a five, draw the plan, and climb from the ${C.TIERS.at(-1)} to ${C.TIERS[0]}.`),
-    old && h('div', { class: 'field' }, btn(`Continue with ${C.mine(old).name}`, () => { c = old; show('Office'); }, { class: 'go' })),
-    h('form', { onsubmit: (e: Event) => { e.preventDefault(); if (old && !confirm(`This replaces your career with ${C.mine(old).name}. Start again?`)) return; c = C.newCareer(name.value.trim() || 'My Team', (tag.value.trim() || 'ME').toUpperCase(), color.value, crypto.getRandomValues(new Int32Array(1))[0]); C.syncMaps(c); save(); show('Office'); } },
-      h('div', { class: 'field' }, h('label', { for: 'n' }, 'Team name'), name), h('div', { class: 'field' }, h('label', { for: 't' }, 'Short tag'), tag), h('div', { class: 'field' }, h('label', { for: 'c' }, 'Team colour'), color),
-      h('div', { class: 'row' }, h('button', { type: 'submit', class: old ? '' : 'go' }, 'Start a new career'), importer())))));
+const card = (...kids: Kid[]) => app.replaceChildren(h('div', { class: 'gate' }, h('div', { class: 'card' }, h('h1', {}, 'Management Strike'), kids)));
+const play = (next: C.Career) => { c = next; C.syncMaps(c); show('Office'); };
+/** Finds out who is playing, gets their career, and opens the start page. */
+async function begin(why = '') {
+  try {
+    if (!(await whoami())) return void app.replaceChildren(doorPage(() => void begin(), why) as Node);
+    await loadShared(); const { career, there } = await cloud.open(me!.id); if (there) return clash(there, career); gate(career);
+  } catch (e) { card(h('p', {}, (e as Error).message), btn('Try again', () => void begin(), { class: 'go' })); }
 }
-const importer = () => { const f = h('input', { type: 'file', accept: '.json', hidden: true, onchange: async () => { try { c = C.parseSave(await f.files[0].text()); save(); show('Office'); } catch (e: any) { toast(e.message.startsWith('That') ? e.message : 'That file could not be read.'); } } }); return [f, btn('Import a save', () => f.click())]; };
+/** The same career was played in two places. Only the player knows which one counts. */
+function clash(there: cloud.Kept, mine: C.Career | null) {
+  const pick = (own: boolean) => { const next = cloud.choose(there, own); if (next) play(next); else gate(null); }, facts = (x: C.Career) => `${C.mine(x).name}, season ${x.season}, day ${x.day + 1}`; let other = ''; try { other = facts(C.parseSave(there.career ?? '')); } catch { /* told without details */ }
+  card(h('p', {}, 'This career was also played somewhere else, such as another device or tab. Which one do you want to go on with? The other one is gone after that.'), h('div', { class: 'picks2' },
+    btn([h('b', {}, 'The one in my account'), h('small', {}, `${other && `${other}. `}Saved ${new Date(there.at).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })}.`)], () => pick(false)), btn([h('b', {}, 'The one in this browser'), h('small', {}, `${mine ? `${facts(mine)}. ` : ''}Not saved to your account yet.`)], () => pick(true))));
+}
+cloud.cloud.clash = (there) => clash(there, c ?? null);
+net.signedOut = () => { if (!me) return; forgetMe(); void begin('You were signed out. Sign in again to go on.'); };
+async function leave() { if (!(await cloud.close()) && !confirm('Your last changes could not be saved to your account. They stay in this browser until you sign in here again. Sign out anyway?')) return void begin(); await signOut().catch(() => {}); void begin(); }
+
+function gate(old: C.Career | null) {
+  const before = cloud.older(), name = h('input', { id: 'n', maxlength: 22, required: true, placeholder: 'Your team name' }), tag = h('input', { id: 't', maxlength: 4, required: true, placeholder: 'TAG' }), color = h('input', { id: 'c', type: 'color', value: '#1f5fa8' });
+  const take = (b: C.Career) => { if (old && !confirm(`This replaces ${C.mine(old).name} in your account with ${C.mine(b).name}. Go on?`)) return; play(b); void cloud.adopt(c); };
+  card(h('p', {}, `Build a five, draw the plan, and climb from the ${C.TIERS.at(-1)} to ${C.TIERS[0]}.`),
+    old && h('div', { class: 'field' }, btn(`Continue with ${C.mine(old).name}`, () => play(old), { class: 'go' })),
+    before && h('div', { class: 'field' }, btn(old ? `Use ${C.mine(before).name} from this browser instead` : `Continue with ${C.mine(before).name}`, () => take(before), { class: old ? '' : 'go' }), h('small', { class: 'soft' }, 'This career is only in this browser, from before there were accounts. It moves into your account, with your maps and plans.')),
+    h('form', { onsubmit: (e: Event) => { e.preventDefault(); if (old && !confirm(`This replaces your career with ${C.mine(old).name}. Your own maps stay. Start again?`)) return; const next = C.newCareer(name.value.trim() || 'My Team', (tag.value.trim() || 'ME').toUpperCase(), color.value, crypto.getRandomValues(new Int32Array(1))[0]); if (old) C.bringMaps(next, old); play(next); save(); } },
+      h('div', { class: 'field' }, h('label', { for: 'n' }, 'Team name'), name), h('div', { class: 'field' }, h('label', { for: 't' }, 'Short tag'), tag), h('div', { class: 'field' }, h('label', { for: 'c' }, 'Team colour'), color),
+      h('div', { class: 'row' }, h('button', { type: 'submit', class: old || before ? '' : 'go' }, 'Start a new career'), importer())),
+    h('p', { class: 'soft along' }, 'Signed in as ', h('b', {}, me!.name), '. ', btn('Sign out', () => void leave(), { class: 'link' })));
+}
+const importer = () => { const f = h('input', { type: 'file', accept: '.json', hidden: true, onchange: async () => { try { const next = C.parseSave(await f.files[0].text()); play(next); save(); } catch (e: any) { toast(e.message.startsWith('That') ? e.message : 'That file could not be read.'); } } }); return [f, btn('Import a save', () => f.click())]; };
 
 // --- Shell -----------------------------------------------------------------------
 const ctx: Ctx = { get c() { return c; }, save, show: (p) => show(p) };
 const PAGES: Record<string, () => Kid> = { Office: office, Squad: () => squadPage(ctx), Tactics: () => tacticsPage(ctx), Maps: () => mapsPage(ctx), Market: () => marketPage(ctx), Armoury: armouryPage, Season: seasonPage, Club: clubPage };
+const ADMIN = 'Admin', pages = (): Record<string, () => Kid> => (me?.admin ? { ...PAGES, [ADMIN]: () => adminPage(ctx) } : PAGES);
 function show(p = page) {
-  const same = p === page, y = scrollY; page = p;
+  const same = p === page, y = scrollY; if (!same && p === ADMIN) adminAgain(); page = p;
   const me = C.mine(c);
   document.documentElement.style.setProperty('--mine', me.color);
-  app.replaceChildren(h('div', { class: 'shell' }, h('nav', {}, h('div', { class: 'club' }, badge(me, 58), h('b', {}, me.name), h('small', { class: 'tm' }, flag(C.nation(c, me)), C.TIERS[me.div]), h('br'), h('small', {}, `${money(me.money)} in the bank`)), Object.keys(PAGES).map((k) => btn(k, () => show(k), { 'aria-current': k === p ? 'page' : undefined }))), h('main', {}, PAGES[p]())));
+  app.replaceChildren(h('div', { class: 'shell' }, h('nav', {}, h('div', { class: 'club' }, badge(me, 58), h('b', {}, me.name), h('small', { class: 'tm' }, flag(C.nation(c, me)), C.TIERS[me.div]), h('br'), h('small', {}, `${money(me.money)} in the bank`)), Object.keys(pages()).map((k) => btn([k, k === ADMIN && desk.waiting > 0 && h('span', { class: 'due', title: 'Maps waiting for you' }, desk.waiting)], () => show(k), { 'aria-current': k === p ? 'page' : undefined })), note), h('main', {}, pages()[p]())));
   scrollTo(0, same ? y : 0);
 }
 const act = (fn: () => unknown, bad = 'That is not possible right now.') => { if (fn() === false) toast(bad); save(); show(); };
@@ -77,7 +103,7 @@ function clubPage(): Kid {
       field('Name', text(t.name, 22, (v) => { t.name = v; })), field('Tag', text(t.tag, 4, (v) => { t.tag = v.toUpperCase(); })), field('Colour', h('input', { type: 'color', value: t.color, onchange: (e: any) => act(() => { t.color = e.target.value; }) })),
       h('h2', {}, 'Players'), C.squad(c, t).map((p) => h('div', { class: 'row', style: 'margin-bottom:6px' }, text(p.nick, 14, (v) => { p.nick = v; }, 'Nickname'), text(p.name, 30, (v) => { p.name = v; }, 'Full name')))),
       h('div', {}, h('section', { class: 'card' }, h('h2', {}, 'Record'), h('p', {}, `${C.mine(c).titles} league titles, ${C.mine(c).cups} cups, ${money(C.mine(c).fans)} fans.`)),
-        h('section', { class: 'card' }, h('h2', {}, 'Save file'), h('p', { class: 'soft' }, 'Your career saves in this browser after every change.'), h('br'), h('div', { class: 'row' }, btn('Export', () => { const u = URL.createObjectURL(new Blob([JSON.stringify(c)], { type: 'application/json' })); h('a', { href: u, download: `management-strike-season-${c.season}.json` }).click(); setTimeout(() => URL.revokeObjectURL(u), 1000); }), importer(), btn('Main menu', gate)))))];
+        accountCard(() => void leave()), h('section', { class: 'card' }, h('h2', {}, 'Save file'), h('p', { class: 'soft' }, 'A copy of your career on your own computer. You do not need it to play.'), h('br'), h('div', { class: 'row' }, btn('Export', () => { const u = URL.createObjectURL(new Blob([JSON.stringify(c)], { type: 'application/json' })); h('a', { href: u, download: `management-strike-season-${c.season}.json` }).click(); setTimeout(() => URL.revokeObjectURL(u), 1000); }), importer(), btn('Main menu', () => gate(c))))))];
 }
 
 // --- Match day --------------------------------------------------------------------
@@ -205,6 +231,5 @@ function finish(m: Match) {
 // Right click does nothing in the game: no browser menu, and no accidental edits on the maps. Only the map editor uses it, to pick up what is there.
 addEventListener('contextmenu', (e) => e.preventDefault(), true);
 addEventListener('pointerdown', (e) => { if (e.button === 2 && !(e.target as Element).matches('.mapedit .table2 > canvas')) e.stopPropagation(); }, true);
-await loadShared();
-gate();
+await begin();
 if (import.meta.env.DEV) Object.assign(window, { C });

@@ -4,5 +4,6 @@ live/
 .tools/
 local-maps/
 data/
+data-dev/
 *.3mf
 *.webp

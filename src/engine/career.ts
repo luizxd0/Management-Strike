@@ -295,6 +295,11 @@ export function saveMap(c: Career, d: OwnMap) {
   if (i < 0) c.custom.push(next); else c.custom[i] = next;
   syncMaps(c);
 }
+/** Your own maps, with their plans and spots, come along into a new career. */
+export function bringMaps(c: Career, from: Career) {
+  const own = new Set(from.custom.map((m) => m.id)); c.custom = from.custom; c.tactics.push(...from.tactics.filter((t) => own.has(t.map))); for (const id of own) if (from.holds[id]) c.holds[id] = from.holds[id];
+  c.nextId = Math.max(c.nextId, from.nextId); syncMaps(c);
+}
 export function deleteMap(c: Career, id: string) {
   c.custom = c.custom.filter((m) => m.id !== id); c.tactics = c.tactics.filter((t) => t.map !== id);
   delete c.plan[id]; delete c.holds[id]; for (const l of [c.form, c.stats, c.trials]) for (const k of Object.keys(l)) if (k.startsWith(`${id}:`)) delete l[k]; for (const k of Object.keys(c.notes)) if (k.endsWith(`:${id}`)) delete c.notes[k]; for (const t of c.teams) delete t.maps[id];

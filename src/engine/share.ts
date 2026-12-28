@@ -7,7 +7,7 @@ export interface Shared { /** Built-in maps an admin switched off. */ off: strin
 /** Where a map you published stands. `mark` is the version in matches, and `sent` the one that waits or was turned down. */
 export interface Sent { key: string; id: number; state: 'waiting' | 'accepted' | 'rejected'; note: string; on: boolean; mark?: string; sent?: string }
 /** One published map, as admins see it. */
-export interface Entry { id: number; by: string; at: number; state: Sent['state']; note: string; on: boolean; now?: ArenaDef; next?: ArenaDef }
+export interface Entry { id: number; by: string; at: number; state: Sent['state']; note: string; on: boolean; now?: ArenaDef; next?: ArenaDef; /** The mark of `next`. */ mark?: string }
 
 /** Only the parts that belong to a map, always in the same order. Anything else someone put in is left out. */
 export function bare(d: ArenaDef): Omit<ArenaDef, 'id'> {
