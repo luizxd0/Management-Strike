@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ARENA, ARENAS, autoLayout, clear, dist, isArenaDef, isOpen, pool, problems, siteCentre, snap, type ArenaDef } from '../src/engine/maps.ts';
 import { PRESETS, rngFrom, type Tactic } from '../src/engine/types.ts';
-import { GUNS, Match } from '../src/engine/match.ts';
+import { GUNS, Match, handOut } from '../src/engine/match.ts';
 import * as C from '../src/engine/career.ts';
 
 const start = () => C.newCareer('Test Five', 'TST', '#1f5fa8', 3);
@@ -72,6 +72,18 @@ test('grenades for after the plant are saved until then, and thrown once at the 
   for (const l of [now, wait, long, def]) { assert.equal(l.early, 0, 'never before the plant'); assert.ok(l.held >= l.plants * 0.9, 'someone still carries one when the bomb goes down'); assert.ok(l.plan.every((p) => p.at === 1 && p.by >= 0), 'one player throws it'); }
   assert.ok(now.plan.length >= now.plants * 0.85 && now.plan.filter((p) => p.since < 3).length > now.plants / 2); assert.ok(new Set(now.plan.map((p) => p.by)).size > 1, 'not always the same player');
   assert.ok(wait.plan.length > 0 && wait.plan.every((p) => p.since > 9.8)); assert.ok(long.plan.every((p) => p.since > 29.8)); assert.ok(def.plan.every((p) => p.work > 0.4));
+});
+test('grenades for after the plant go to players with room, and to the one you pick', () => {
+  const c = start(), a = ARENA.get('inferno')!, at = snap(a, a.lanes.A.at(-1)!), roles = ['Entry', 'AWP', 'Support', 'Lurker', 'Captain'] as const, smoke = (slot: number, when: any, by?: number) => ({ slot, kind: 'smoke' as const, at, when, ...(by !== undefined && { by }) }), who = (nades: Tactic['nades']) => handOut(a, own(c, { site: 'A', nades }), [...roles]).who;
+  const one = who([smoke(0, 'go'), smoke(0, 'plant')]); assert.equal(one[0], 0); assert.ok(one[1] > 0, 'somebody else has to bring the second smoke');
+  assert.equal(who([...[0, 1, 2, 3, 4].map((s) => smoke(s, 'go')), smoke(0, 'plant')])[5], -1, 'five smokes is all a team can carry');
+  assert.deepEqual([0, 1, 2, 3, 4].map((k) => who([smoke(0, 'plant', k)])[0]), [0, 1, 2, 3, 4]); assert.notEqual(who([smoke(3, 'go'), smoke(0, 'plant', 3)])[1], 3);
+  assert.deepEqual(who([smoke(0, 'plant'), smoke(0, 'plant10', 2)])[1], 2, 'the player you pick comes first');
+  // In the match a teammate only steps in when that player is dead or too far away.
+  for (const by of [1, 4]) { const t = own(c, { tempo: 'fast', site: 'A', nades: [{ slot: 0, kind: 'molotov', at, when: 'plant', by }] }); let mine = 0;
+    for (let s = 1; s < 150 && mine < 5; s++) { const m = new Match('inferno', C.practice(c, t).sides, rngFrom({ s }), 0), us = m.f.filter((f) => f.team === 0), pick = us[by]; for (const f of m.f) f.money = 9000; m.restock();
+      while (m.round === 0 && m.phase !== 'end' && m.step()) if (us.some((f) => f.thrown.has(0))) { const by2 = m.air.find((q) => q.by.team === 0 && q.kind === 'molotov' && m.t - q.t0 < 0.01)!.by; if (by2 === pick) mine++; else assert.ok(pick.hp <= 0 || dist(pick, at) > 20, `seed ${s}: ${by2.slot} threw it, not ${by}`); break; } }
+    assert.equal(mine, 5); }
 });
 test('two of the same grenade on one spot after the plant are thrown one after the other', () => {
   const c = start(), at = snap(ARENA.get('inferno')!, ARENA.get('inferno')!.lanes.A.at(-1)!), t = own(c, { tempo: 'fast', site: 'A', nades: [0, 1].map((slot) => ({ slot, kind: 'molotov' as const, at, when: 'plant' as const })) }); let both = 0;

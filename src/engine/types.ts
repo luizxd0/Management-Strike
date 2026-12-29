@@ -29,7 +29,7 @@ export type Later = (typeof LATER)[number];
 export const waits = (when: Later) => +when.slice(5) || 0;
 export const isLate = (n: { when: Throw['when'] }) => (LATER as readonly unknown[]).includes(n.when);
 /** A planned throw. After the plant it is up to anyone on the team who has one, whatever `slot` says. 'go' means on the call: when attackers move in, or when defenders hear a push. */
-export interface Throw { slot: number; kind: Nade; at: Pt; when: 'go' | number | Later }
+export interface Throw { slot: number; kind: Nade; at: Pt; when: 'go' | number | Later; /** After the plant: who should buy and throw it. Without one, the team shares them out. */ by?: number }
 export interface Tactic { id: string; name: string; map: string; side: 'atk' | 'def'; site: Site; tempo: Tempo; paths: Pt[][]; nades: Throw[]; own?: boolean; /** On ready-made Counter-Terrorist plans: which spots each player holds. */ hold?: Lane[]; /** For rounds when the team is saving money. */ eco?: boolean;
   /** Terrorist plans only: where each player holds once the bomb is planted. Without a spot they find one themselves. */ after?: (Pt | null)[]; /** Whether each player saves leftover grenades for whoever defuses. The editor sets it for all of them. */ keep?: boolean[] }
 

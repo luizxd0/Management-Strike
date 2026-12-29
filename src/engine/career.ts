@@ -26,6 +26,8 @@ export interface Career {
   custom: OwnMap[];
   /** Spots you picked for holding A, the middle and B on each map. */
   holds: Record<string, Spots>;
+  /** Ready-made plans you deleted, by plan id. */
+  gone?: string[];
   /** How each plan has done, by plan id. */
   form: Record<string, Form>;
   /** What happened in the rounds each plan was used: in matches, and in the latest practice run. */
@@ -205,14 +207,28 @@ export const myGame = (c: Career, d = today(c)) => d?.games.find((g) => g.a === 
 export const foe = (c: Career, g: Fixture) => c.teams[g.a === c.me ? g.b : g.a];
 
 // --- Matches ---------------------------------------------------------------------
-/** Tactics are kept in two lists: normal rounds, and eco rounds when the team is saving. */
-export const tacticsFor = (c: Career, map: string, side: 'atk' | 'def', eco = false) => [...c.tactics, ...PRESETS].filter((t) => t.map === map && t.side === side && !!t.eco === eco).map((t) => ours(c, t));
+/** Whether a team can play a plan: attackers need a route, and every defender needs a spot. */
+export const playable = (t: Tactic) => (t.side === 'atk' ? t.paths.some((l) => l.length) : t.paths.every((l) => l.length));
+/** Tactics are kept in two lists: normal rounds, and eco rounds when the team is saving. Deleted ready-made plans are left out, unless nothing else can be played. */
+export const tacticsFor = (c: Career, map: string, side: 'atk' | 'def', eco = false) => { const all = [...c.tactics, ...PRESETS].filter((t) => t.map === map && t.side === side && !!t.eco === eco), left = c.gone?.length ? all.filter((t) => t.own || !c.gone!.includes(t.id)) : all; return (left.some(playable) ? left : all).map((t) => ours(c, t)); };
+/** The ready-made plans you deleted from one list. */
+export const goneFrom = (c: Career, map: string, side: 'atk' | 'def', eco = false) => PRESETS.filter((t) => t.map === map && t.side === side && !!t.eco === eco && c.gone?.includes(t.id));
+/** Deletes a plan. A ready-made one keeps its statistics and can be restored. Returns false for the last plan a list can be played with. */
+export function deletePlan(c: Career, id: string): boolean {
+  const t = [...c.tactics, ...PRESETS].find((q) => q.id === id); if (!t) return false;
+  const eco = !!t.eco; if (!tacticsFor(c, t.map, t.side, eco).some((q) => q.id !== id && playable(q))) return false;
+  const used = !isAuto(c, t.map, t.side, eco) && tactic(c, t.map, t.side, eco).id === id;
+  if (t.own) { c.tactics = c.tactics.filter((q) => q !== t); forget(c, id); } else c.gone = [...(c.gone ?? []), id];
+  if (used) setPlan(c, t.map, t.side, tactic(c, t.map, t.side, eco).id, eco);
+  return true;
+}
+export function restorePlans(c: Career, map: string, side: 'atk' | 'def', eco = false) { const back = goneFrom(c, map, side, eco).map((t) => t.id); c.gone = c.gone?.filter((id) => !back.includes(id)); }
 /** Ready-made plans use the spots you picked. Opponents never do. */
 const ours = (c: Career, t: Tactic): Tactic => { const own = c.holds[t.map]; return own && t.hold && !t.own ? { ...t, paths: posts(ARENA.get(t.map)!, t.hold, own) } : t; };
 const planKey = (side: 'atk' | 'def', eco: boolean) => eco ? (side === 'atk' ? 'ecoAtk' : 'ecoDef') : side;
 export const isAuto = (c: Career, map: string, side: 'atk' | 'def', eco = false) => c.plan[map]?.[planKey(side, eco)] === AUTO;
 /** The plan set for a kind of round. On Auto, that is the one doing best so far. */
-export const tactic = (c: Career, map: string, side: 'atk' | 'def', eco = false) => { const all = tacticsFor(c, map, side, eco); if (isAuto(c, map, side, eco)) return all.reduce((a, b) => (rating(c.form[b.id]) > rating(c.form[a.id]) ? b : a), all.find((t) => !t.own)!); return all.find((t) => t.id === c.plan[map]?.[planKey(side, eco)]) ?? all.find((t) => !t.own)!; };
+export const tactic = (c: Career, map: string, side: 'atk' | 'def', eco = false) => { const all = tacticsFor(c, map, side, eco), usual = all.find((t) => !t.own) ?? all.find(playable)!; if (isAuto(c, map, side, eco)) return all.reduce((a, b) => (rating(c.form[b.id]) > rating(c.form[a.id]) ? b : a), usual); return all.find((t) => t.id === c.plan[map]?.[planKey(side, eco)]) ?? usual; };
 export const setPlan = (c: Career, map: string, side: 'atk' | 'def', id: string, eco = false) => { (c.plan[map] ??= { atk: '', def: '' })[planKey(side, eco)] = id; };
 export function aiTactic(r: Rng, map: string, side: 'atk' | 'def', eco = false) { return pick(r, PRESETS.filter((t) => t.map === map && t.side === side && !!t.eco === eco)); }
 
@@ -351,7 +367,7 @@ export function bringMaps(c: Career, from: Career) {
   c.nextId = Math.max(c.nextId, from.nextId); syncMaps(c);
 }
 export function deleteMap(c: Career, id: string) {
-  c.custom = c.custom.filter((m) => m.id !== id); c.tactics = c.tactics.filter((t) => t.map !== id);
+  c.custom = c.custom.filter((m) => m.id !== id); c.tactics = c.tactics.filter((t) => t.map !== id); c.gone = c.gone?.filter((k) => !k.startsWith(`${id}:`));
   delete c.plan[id]; delete c.holds[id]; for (const l of [c.form, c.stats, c.trials]) for (const k of Object.keys(l)) if (k.startsWith(`${id}:`)) delete l[k]; for (const k of Object.keys(c.notes)) if (k.endsWith(`:${id}`)) delete c.notes[k]; for (const t of c.teams) delete t.maps[id];
   syncMaps(c);
 }
@@ -433,6 +449,7 @@ export function parseSave(text: string): Career {
   c.custom = (Array.isArray(c.custom) ? c.custom : []).filter(isArenaDef);
   c.tactics = c.tactics.filter((t) => Array.isArray(t.paths) && t.paths.length === 5).map((t) => ({ ...t, nades: Array.isArray(t.nades) ? t.nades : [] }));
   for (const t of c.tactics) if (t.after && !(Array.isArray(t.after) && t.after.length === 5 && t.after.every((q) => !q || (Number.isFinite(q.x) && Number.isFinite(q.y))))) delete t.after;
+  if (c.gone) c.gone = (Array.isArray(c.gone) ? c.gone : []).filter((k) => typeof k === 'string').slice(0, 2000);
   // Saving grenades used to be up to each player. Now it goes for the whole team.
   for (const t of c.tactics) if (t.keep) setKeep(t, Array.isArray(t.keep) && t.keep.length === 5 && t.keep.some(Boolean));
   // Spots used to be placed in the map editor. They moved to Tactics.

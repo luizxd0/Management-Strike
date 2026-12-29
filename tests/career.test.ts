@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { AUTO } from '../src/engine/auto.ts';
+import * as C from '../src/engine/career.ts';
 import { COUNTRIES, NATIONAL, TIERS, SQUAD_MIN, bestFive, drilled, fit, join, knows, startOver, wages, nation, swap, buildMatch, draftMap, finishDay, forgetAll, mine, myGame, newCareer, parseSave, rookies, setHold, squad, strength, table, tacticsFor, today, type Career } from '../src/engine/career.ts';
 import { pool } from '../src/engine/maps.ts';
 import { PRESETS, ROLES, overall } from '../src/engine/types.ts';
@@ -121,4 +123,14 @@ test('saves from before a map was added, or after one was removed, still play', 
   while (!myGame(kept)) finishDay(kept, null); const { map, theirBan } = draftMap(kept, 'dust2'); assert.equal(new Set(['dust2', map, theirBan]).size, 3);
   for (const id of [map, theirBan]) assert.ok(pool().some(a => a.id === id));
   const m = buildMatch(kept, 'train'); m.skip(true); assert.ok(m.over); finishDay(kept, m);
+});
+test('ready-made plans can be deleted and restored, but one that can be played always stays', () => {
+  const c = C.newCareer('T', 'T', '#1f5fa8', 5), ids = () => C.tacticsFor(c, 'dust2', 'atk').map((t) => t.id), all = ids(), using = C.tactic(c, 'dust2', 'atk').id, others = JSON.stringify([C.tacticsFor(c, 'dust2', 'def'), C.tacticsFor(c, 'dust2', 'atk', true), C.tacticsFor(c, 'inferno', 'atk')]);
+  c.form[using] = { n: 4, w: 2, e: 2, s: 0 } as any; assert.ok(C.deletePlan(c, using)); assert.ok(!ids().includes(using)); assert.ok(ids().includes(C.tactic(c, 'dust2', 'atk').id)); assert.equal(c.plan.dust2.atk, C.tactic(c, 'dust2', 'atk').id); assert.ok(c.form[using], 'its record waits for it');
+  c.tactics.push({ ...structuredClone(PRESETS.find((t) => t.id === all[0])!), id: 'own:1', own: true }, { ...structuredClone(PRESETS.find((t) => t.id === all[0])!), id: 'own:2', own: true, paths: [[], [], [], [], []] });
+  for (const id of ids().filter((k) => !k.startsWith('own:'))) assert.ok(C.deletePlan(c, id)); assert.deepEqual(ids(), ['own:1', 'own:2']); assert.equal(C.deletePlan(c, 'own:1'), false, 'an empty plan cannot be played'); assert.ok(C.deletePlan(c, 'own:2')); assert.equal(C.deletePlan(c, 'own:1'), false);
+  for (const auto of [false, true]) { if (auto) C.setPlan(c, 'dust2', 'atk', AUTO); assert.equal(C.tactic(c, 'dust2', 'atk').id, 'own:1'); const m = C.buildMatch(c, 'dust2'); m.skip(true); assert.ok(m.over); }
+  const back = C.parseSave(JSON.stringify(c)); assert.deepEqual(back.gone, c.gone); assert.equal(C.goneFrom(back, 'dust2', 'atk').length, all.length); assert.deepEqual(C.parseSave(JSON.stringify({ ...c, gone: ['x', 5, null] })).gone, ['x']);
+  assert.equal(JSON.stringify([C.tacticsFor(c, 'dust2', 'def'), C.tacticsFor(c, 'dust2', 'atk', true), C.tacticsFor(c, 'inferno', 'atk')]), others, 'other lists stay as they were');
+  c.tactics = []; assert.deepEqual(ids(), all, 'with nothing left to play, they come back'); C.restorePlans(c, 'dust2', 'atk'); assert.deepEqual(ids(), all); assert.equal(C.goneFrom(c, 'dust2', 'atk').length, 0);
 });

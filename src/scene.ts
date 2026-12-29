@@ -221,10 +221,10 @@ export class Scene {
     this.glare = this.glare.filter((q) => this.time - q.t < 1.3);
     for (const q of this.glare) {
       const age = this.time - q.t, a = age < 0.12 ? 0.95 : 0.6 * Math.exp(-(age - 0.12) * 3.2), light = g.createRadialGradient(q.x, q.y, 0, q.x, q.y, FLASH_R * PX);
-      light.addColorStop(0, 'rgba(255,255,255,1)'); light.addColorStop(0.45, 'rgba(255,255,255,.85)'); light.addColorStop(1, 'rgba(255,255,255,.12)'); g.globalAlpha = a; g.fillStyle = light; g.fill(q.edge);
+      light.addColorStop(0, 'rgba(255,255,255,1)'); light.addColorStop(0.17, 'rgba(255,255,255,.85)'); light.addColorStop(0.4, 'rgba(255,255,255,.2)'); light.addColorStop(1, 'rgba(255,255,255,.04)'); g.globalAlpha = a; g.fillStyle = light; g.fill(q.edge);
     }
-    // Blinded players stay whited out until their sight comes back.
-    for (const f of m.f) if (f.hp > 0 && f.blind > m.t) { const p = at(f), a = Math.min(1, (f.blind - m.t) / 0.8); puff(g, '#ffffff', p.x, p.y, 34, a); g.globalAlpha = a; g.strokeStyle = '#ffffff'; g.lineWidth = 2.5; g.setLineDash([5, 5]); g.beginPath(); g.arc(p.x, p.y, 23, this.time * 3, this.time * 3 + 6.28); g.stroke(); g.setLineDash([]); }
+    // Blinded players are whited out, and it clears as their sight comes back.
+    for (const f of m.f) if (f.hp > 0 && f.daze > m.t) { const p = at(f), a = m.haze(f); puff(g, '#ffffff', p.x, p.y, 34, a); g.globalAlpha = a; g.strokeStyle = '#ffffff'; g.lineWidth = 2.5; g.setLineDash([5, 5]); g.beginPath(); g.arc(p.x, p.y, 23, this.time * 3, this.time * 3 + 6.28); g.stroke(); g.setLineDash([]); }
     g.globalAlpha = 1; g.textAlign = 'center'; g.textBaseline = 'middle'; const f0 = Math.max(10, 12.5 / Math.sqrt(this.cam.z)); g.font = `700 ${f0}px ${FONT}`;
     for (const q of m.pickups) { const age = m.t - q.t; if (age < 0 || age > 1.6 || q.by.hp <= 0) continue; const p = at(q.by); g.globalAlpha = Math.min(1, (1.6 - age) * 1.6); g.lineWidth = 3.5; g.lineJoin = 'round'; g.strokeStyle = 'rgba(10,10,20,.85)'; g.fillStyle = '#ffe08a'; g.strokeText(`+ ${q.what}`, p.x, p.y + 46 - age * 6); g.fillText(`+ ${q.what}`, p.x, p.y + 46 - age * 6); }
     g.globalAlpha = 1;

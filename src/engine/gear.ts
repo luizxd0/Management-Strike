@@ -40,6 +40,8 @@ export const NADE_INFO: Record<Nade, { name: string; cost: number; max: number }
 export const NADES_MAX = 4;
 /** Fire hits five times a second, for 1 at first and 8 within a second, and armour does not help. A defender's incendiary covers less ground and dies sooner. */
 export const FIRE = { every: 2, most: 8, atk: { r: 2.9, lasts: 7 }, def: { r: 2.4, lasts: 5.5 } };
+/** Seconds a flash takes away, as in Counter-Strike 2: by how far it is from where someone looks (53, 72, 101 and 180 degrees), how long everything is white, and how long until the last of it is gone. This is right next to it, and it fades out evenly to nothing at `r` cells. */
+export const FLASH = { r: 34, by: [[0.925, 1.88, 4.87], [1.257, 0.45, 3.4], [1.763, 0.08, 1.95], [4, 0.08, 0.95]] } as const;
 /** An HE grenade does 98 at its centre, or 57 through armour, and fades out by `r` cells. Smaller than in CS2, because these maps are. */
 export const BLAST = { dmg: 98, armour: 57 / 98, r: 4.4 };
 /** Defenders carry the incendiary grenade, which costs more than a molotov. */

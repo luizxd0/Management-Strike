@@ -7,7 +7,7 @@ import { ARENA } from './engine/maps.ts';
 import { PX } from './art.ts';
 import { pixels } from './mapart.ts';
 import { gap, planName } from './parts.ts';
-import { btn, h, shape, toast, type Ctx, type Kid } from './ui.ts';
+import { btn, h, toast, type Ctx, type Kid } from './ui.ts';
 
 export const ROUNDS = 200;
 const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : 0);
@@ -15,7 +15,7 @@ const pct = (a: number, b: number) => (b ? Math.round((100 * a) / b) : 0);
 const edge = (s: PlanStats) => Math.round((100 * (s.w - s.x)) / s.n);
 let source: 'match' | 'practice' = 'match', running = '', note = '';
 
-export function statsView(x: Ctx, t: Tactic, list: Tactic[], colors: string[], draw: (g: CanvasRenderingContext2D, after: () => void) => void, open: (id: string) => void): { middle: Kid; side: Kid } {
+export function statsView(x: Ctx, t: Tactic, list: Tactic[], colors: string[], draw: (g: CanvasRenderingContext2D, after: () => void) => void, open: (id: string) => void): { board: Kid; table: Kid; side: Kid } {
   const { c } = x, five = C.squad(c, C.mine(c)).slice(0, 5), from = source === 'match' ? c.stats : c.trials, s: PlanStats | undefined = from[t.id], atk = t.side === 'atk';
   const run = async (plans: Tactic[]) => {
     if (running) return; const id = (running = String(Math.random())), said = () => document.querySelector('.progress'); source = 'practice'; note = tr('Starting.'); x.show();
@@ -38,18 +38,18 @@ export function statsView(x: Ctx, t: Tactic, list: Tactic[], colors: string[], d
   draw(g, () => { g.lineCap = 'round'; for (const [i, fx, fy] of s?.falls ?? []) for (const [w, col] of [[7, '#0b0c13'], [3.4, colors[i]]] as const) { const px = fx * PX, py = fy * PX; g.lineWidth = w; g.strokeStyle = col; g.beginPath(); g.moveTo(px - 6, py - 6); g.lineTo(px + 6, py + 6); g.moveTo(px + 6, py - 6); g.lineTo(px - 6, py + 6); g.stroke(); } });
 
   const rows = list.map((q) => [q, from[q.id] as PlanStats | undefined] as const).sort(([, a], [, b]) => (b?.n ? edge(b) : -999) - (a?.n ? edge(a) : -999));
-  const cell = (v: Kid) => h('td', { class: 'n' }, v), middle = h('div', { class: 'tmid' },
+  const cell = (v: Kid) => h('td', { class: 'n' }, v), board = h('div', { class: 'tboard' },
     h('div', { class: 'row tools2' }, h('div', { class: 'seg' }, (['match', 'practice'] as const).map((k) => btn(k === 'match' ? tr('Your matches') : tr('Practice'), () => { source = k; x.show(); }, { 'aria-pressed': source === k }))), h('span', { class: 'gap' }),
       running ? [h('span', { class: 'progress soft', role: 'status' }, note), btn(tr('Stop'), () => { running = ''; x.show(); })] : [btn(tr`Practise ${ROUNDS} rounds`, () => { if (!canRun) return toast(tr('Draw the plan first.')); run([t]); }, { class: 'go', title: tr('Plays this plan against a team just like yours') }), btn(tr('Practise every plan'), () => run(list.filter((q) => q.paths.some((l) => l.length))), { title: tr('Compares all the plans in this list') }),
         btn(tr('Reset all statistics'), () => { if (!confirm(tr('Reset the statistics of every plan, on all maps? Match and practice numbers go back to zero, and Auto starts learning again. Your plans stay.'))) return; C.forgetAll(c); x.save(); x.show(); toast(tr('All plan statistics are back to zero.')); }, { disabled: ![c.form, c.stats, c.trials].some((l) => Object.keys(l).length), title: tr('Every plan, on all maps') })]),
-    h('div', { class: 'fallmap' }, h('div', { class: 'stage', style: shape(a) }, canvas)),
-    h('p', { class: 'soft hint' }, s?.falls.length ? tr`Crosses show where your players fell, in each player's colour${s.falls.length >= FALLS ? tr`: the latest ${FALLS}` : ''}.` : tr('Once this plan has been played, crosses show where your players fall.')),
-    h('div', { class: 'card compare' }, h('table', { class: 'pick' }, h('thead', {}, h('tr', {}, h('th', {}, tr('Plan')), ...[tr('Rounds'), tr('Won'), tr('Against expected'), tr('First kill'), atk ? tr('Planted') : tr('They planted'), atk ? tr('Held after plant') : tr('Retaken')].map((v) => h('th', { class: 'n' }, v)))),
-      h('tbody', {}, rows.map(([q, r]) => h('tr', { class: q.id === t.id ? 'picked' : '', onclick: () => open(q.id) }, h('td', {}, h('button', { type: 'button', class: 'nick', 'aria-pressed': q.id === t.id }, planName(q))), cell(r?.n ?? 0), r?.n ? [cell(`${pct(r.w, r.n)}%`), cell(gap(edge(r))), cell(`${pct(r.first, r.n)}%`), cell(`${pct(r.planted, r.n)}%`), cell(r.planted ? `${pct(r.held, r.planted)}%` : '-')] : Array.from({ length: 5 }, () => cell(h('span', { class: 'soft' }, '-')))))))));
+    h('div', { class: 'stage' }, canvas),
+    h('p', { class: 'soft hint' }, s?.falls.length ? tr`Crosses show where your players fell, in each player's colour${s.falls.length >= FALLS ? tr`: the latest ${FALLS}` : ''}.` : tr('Once this plan has been played, crosses show where your players fall.'))),
+    table = h('table', { class: 'pick' }, h('thead', {}, h('tr', {}, h('th', {}, tr('Plan')), ...[tr('Rounds'), tr('Won'), tr('Against expected'), tr('First kill'), atk ? tr('Planted') : tr('They planted'), atk ? tr('Held after plant') : tr('Retaken')].map((v) => h('th', { class: 'n' }, v)))),
+      h('tbody', {}, rows.map(([q, r]) => h('tr', { class: q.id === t.id ? 'picked' : '', onclick: () => open(q.id) }, h('td', {}, h('button', { type: 'button', class: 'nick', title: planName(q), 'aria-pressed': q.id === t.id }, planName(q))), cell(r?.n ?? 0), r?.n ? [cell(`${pct(r.w, r.n)}%`), cell(gap(edge(r))), cell(`${pct(r.first, r.n)}%`), cell(`${pct(r.planted, r.n)}%`), cell(r.planted ? `${pct(r.held, r.planted)}%` : '-')] : Array.from({ length: 5 }, () => cell(h('span', { class: 'soft' }, '-')))))));
 
   const older = source === 'match' ? (c.form[t.id]?.n ?? 0) - (s?.n ?? 0) : 0;
   const was = s?.before;
-  if (!s?.n) return { middle, side: [h('h2', {}, planName(t)), h('p', { class: 'soft' }, source === 'match' ? tr`No details yet. They are kept for every match round this plan is used in${older > 0 ? tr`, starting now. Before that it won ${c.form[t.id].w} of ${c.form[t.id].n} rounds` : ''}. Practise it to get numbers right away.` : was ? tr`You changed this plan. The version before it won ${pct(was[1], was[0])}% of ${was[0]} practice rounds. Practise again to compare.` : tr('Not practised yet. A practice run plays this plan against a team just like yours, with a different answer every round.'))] };
+  if (!s?.n) return { board, table, side: [h('h2', {}, planName(t)), h('p', { class: 'soft' }, source === 'match' ? tr`No details yet. They are kept for every match round this plan is used in${older > 0 ? tr`, starting now. Before that it won ${c.form[t.id].w} of ${c.form[t.id].n} rounds` : ''}. Practise it to get numbers right away.` : was ? tr`You changed this plan. The version before it won ${pct(was[1], was[0])}% of ${was[0]} practice rounds. Practise again to compare.` : tr('Not practised yet. A practice run plays this plan against a team just like yours, with a different answer every round.'))] };
 
   const line = (label: string, a: number, b: number, title: string) => h('div', { class: 'skill rate', title }, h('span', {}, label), h('div', { class: 'track', style: '--h:210' }, h('i', { style: `width:${pct(a, b)}%` })), h('b', {}, b ? `${pct(a, b)}%` : '-'));
   const lost = s.n - s.w, firsts = s.f.reduce((a, b) => a + b, 0), since = s.before && s.before[0] < s.n ? [s.n - s.before[0], s.w - s.before[1]] : null, d = edge(s);
@@ -63,7 +63,7 @@ export function statsView(x: Ctx, t: Tactic, list: Tactic[], colors: string[], d
     h('table', { class: 'slim' }, h('tr', {}, h('th', {}, tr('Player')), h('th', { class: 'n', title: tr('Kills per round') }, tr('Kills')), h('th', { class: 'n', title: tr('Deaths per round') }, tr('Deaths')), h('th', { class: 'n', title: tr('Share of rounds in which they were the first of your team to fall') }, tr('Falls first'))), five.map((p, i) => h('tr', {}, h('td', {}, h('i', { class: 'dot', style: `background:${colors[i]}` }), `${i + 1} ${p.nick}`), cell((s.k[i] / s.n).toFixed(2)), cell((s.d[i] / s.n).toFixed(2)), cell(`${pct(s.f[i], firsts)}%`)))),
     h('div', {}, h('h3', {}, tr('What stands out')), h('ul', { class: 'tips' }, advice(s, t, five.map((p) => p.nick)).map((v) => h('li', {}, v)))),
     btn(tr('Start counting again'), () => { if (!confirm(source === 'match' ? tr`Clear the match statistics of ${planName(t)}? Auto forgets this plan too.` : tr`Clear the practice statistics of ${planName(t)}?`)) return; if (source === 'match') { delete c.stats[t.id]; delete c.form[t.id]; } else delete c.trials[t.id]; x.save(); x.show(); }, { class: 'wideb' })];
-  return { middle, side };
+  return { board, table, side };
 }
 
 /** Plain readings of the numbers. No remedies: in tests, the same change helped one plan and hurt the next. The limits come from 200 practice rounds of every ready-made plan. */

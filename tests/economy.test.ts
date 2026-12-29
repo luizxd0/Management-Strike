@@ -88,11 +88,27 @@ test('eco tactics are used when the team saves, and only then', () => {
   }
   assert.equal(seen.size, 2);
 });
-test('a flash blinds those who see it, less when turned away, and not through walls', () => {
-  const at = ARENA.get('dust2')!.atk, spot = { x: Math.floor(at.x) + 0.5, y: Math.floor(at.y) + 0.5 };
-  const flash = (ang: number, far = false) => { const m = match() as any, e = team(m, 1)[0]; for (const f of m.f) if (f !== e) f.hp = 0; const d = ARENA.get('dust2')!.def; Object.assign(e, far ? { x: d.x, y: d.y } : { x: spot.x, y: spot.y + 1 }, { ang }); m.land({ kind: 'flash', to: spot, by: m.f[0], skill: 100 }); return e.blind - m.t; };
-  const facing = flash(-Math.PI / 2), away = flash(Math.PI / 2);
-  assert.ok(facing > 3 && away > 0 && away < facing / 3, `${facing} ${away}`); assert.ok(flash(0, true) <= 0);
+/** One enemy next to a flash or some way off, alone with whoever threw it. */
+function flashed(ang: number, { gap = 1, far = false, skill = 100, ally = false } = {}) {
+  const at = ARENA.get('dust2')!.atk, spot = { x: Math.floor(at.x) + 0.5, y: Math.floor(at.y) + 0.5 }, m = match() as any, by = team(m, 0)[0], e = team(m, ally ? 0 : 1)[1]; for (const f of m.f) if (f !== e && f !== by) f.hp = 0;
+  const d = ARENA.get('dust2')!.def; Object.assign(e, far ? { x: d.x, y: d.y } : { x: spot.x, y: spot.y + gap }, { ang }); e.p.stats.reflex = 0; m.land({ kind: 'flash', to: spot, by, skill }); return { m, e, sees: e.blind - m.t, white: e.daze - m.t };
+}
+test('a flash lasts as long as in Counter-Strike 2, by angle and distance, and does not go through walls', () => {
+  const up = -Math.PI / 2, turn = (deg: number) => { const { sees, white } = flashed(up + (deg * Math.PI) / 180, { gap: 0.001 }); return [white, sees]; };
+  // How long until the last white is gone, and until it is thin enough to see through: halfway between all white and that.
+  for (const [deg, white, full] of [[0, 4.87, 1.88], [45, 4.87, 1.88], [65, 3.4, 0.45], [90, 1.95, 0.08], [170, 0.95, 0.08]]) { const [w, s] = turn(deg); assert.ok(Math.abs(w - white) < 0.01 && Math.abs(s - (white + full) / 2) < 0.01, `${deg}: ${w} ${s}`); }
+  assert.ok(flashed(up, { gap: 2 }).white < flashed(up).white); assert.ok(flashed(0, { far: true }).sees <= 0);
+});
+test('nobody who looks at a flash stays unhurt, whoever threw it, though quick players may turn away in time', () => {
+  for (const skill of [0, 40, 100]) { let hit = 0, turned = 0; for (let i = 0; i < 200; i++) { const { m, e } = flashed(-Math.PI / 2, { skill }); void m; if (e.blind > 0) hit++; if (e.daze - m.t < 1.5) turned++; } assert.equal(hit, 200); assert.ok(turned <= 200 * 0.4); }
+});
+test('the blind stand still until they can see, and finish what their hands were doing', () => {
+  for (let seed = 1; seed < 9; seed++) {
+    const m = match(seed) as any; let blind = 0; m.t = 0; for (let i = 0; i < 60; i++) m.step(); const f = team(m, m.attackers)[0], away = m.f.filter((x: Fighter) => x.team !== f.team); for (const x of away) if (x.slot) x.hp = 0; Object.assign(away[0], { x: m.arena.def.x, y: m.arena.def.y }); away[0].blind = 1e9; m.fires = [];
+    f.blind = m.t + 2; f.daze = m.t + 3; const at = { x: f.x, y: f.y }, ang = f.ang; f.reload = m.t + 1;
+    while (f.blind > m.t + DT) { m.step(); m.fires = []; blind++; assert.deepEqual([f.x, f.y, f.ang, f.moving, f.target], [at.x, at.y, ang, false, null]); } assert.ok(blind > 15); assert.equal(f.reload, 0, 'reloaded meanwhile');
+    for (let i = 0; i < 12; i++) m.step(); assert.ok(f.x !== at.x || f.y !== at.y, 'moves on again');
+  }
 });
 test('whoever throws a flash steps out behind it, and a kill on a blind player is noted', () => {
   const run = (seed: number, peek: boolean) => {
