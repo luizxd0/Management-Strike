@@ -12,7 +12,7 @@ export const WOOD = '#5a4530';
 const TAU = Math.PI * 2, INK = 'rgba(38,26,22,.85)';
 
 /** Draws one object. `flat` leaves the shadow out, for pictures in lists. `ajar` is how far a closed door has swung, away from its front or towards it. */
-export function drawProp(g: G, p: Prop, L: Palette, flat = false, ajar = 0, front = true) {
+export function drawProp(g: G, p: Prop, L: Palette, flat = false, ajar = 0, front = true, destroyed = false) {
   // Things with one shape of their own are drawn at their usual size and then scaled.
   const info = PROP[p.k], own = !info.free, W = (own ? info.w : p.w) * PX, H = (own ? info.h : p.h) * PX, x = -W / 2, y = -H / 2, n = hash(p.x * 2, p.y * 2, 5), raised = info.walk !== undefined && !info.cuts, tall = raised && !info.sight;
   const paint = PAINTS[p.c ?? Math.floor(n * 5.99)];
@@ -39,6 +39,47 @@ export function drawProp(g: G, p: Prop, L: Palette, flat = false, ajar = 0, fron
   g.save(); g.translate(p.x * PX, p.y * PX); g.rotate((p.a * Math.PI) / 180); if (own) g.scale(p.w / info.w, p.h / info.h); g.lineCap = g.lineJoin = 'round';
 
   const draw: Record<PropKind, () => void> = {
+    hazard: () => {
+      g.save(); g.beginPath(); g.rect(x, y, W, H); g.clip();
+      g.fillStyle = '#303235'; g.fillRect(x, y, W, H);
+      for (let i = x - H; i < -x; i += 14) line(6, '#f8b932', i, -y, i + H, y);
+      g.restore();
+    },
+    reactor: () => {
+      const r = W / 2 - 2, metal = g.createRadialGradient(-r * .3, -r * .45, 2, 0, 0, r);
+      metal.addColorStop(0, '#f8f7f1'); metal.addColorStop(.73, '#c6d0d3'); metal.addColorStop(1, '#647282');
+      cast(() => disc(0, 0, r, metal, 2));
+      disc(0, 0, r * .91, '#ba4734'); disc(0, 0, r * .76, metal);
+      for (let i = 0; i < 16; i++) disc(Math.cos(i * TAU / 16) * r * .66, Math.sin(i * TAU / 16) * r * .66, 1.5, '#435361', 0);
+      disc(0, 0, r * .42, '#899ca4'); disc(0, 0, r * .32, metal, 1);
+      for (const s of [-1, 1]) box(s * r * .45 - 4, -3, 8, 6, 1, '#f4b03c', 1);
+    },
+    yellowdoor: () => {
+      const double = p.w >= 3, leaf = (W - 6) / (double ? 2 : 1);
+      for (const sign of [-1, 1]) box(sign * (W / 2 - 2) - 2, y, 4, H, 1, '#424953');
+      if (destroyed) {
+        const soot = g.createRadialGradient(0, 0, 0, 0, 0, W * .65);
+        soot.addColorStop(0, 'rgba(37,26,16,.55)'); soot.addColorStop(1, 'rgba(37,26,16,0)');
+        disc(0, 0, W * .65, soot, 0);
+        for (let i = 0; i < 12; i++) {
+          const dx = W * (hash(i, p.x, 7) - .5), dy = PX * (hash(p.y, i, 8) - .5) * 1.7;
+          line(2.6, i % 3 ? '#433e38' : '#eaa62a', dx, dy, dx + Math.cos(i) * 7, dy + Math.sin(i) * 6);
+        }
+        return;
+      }
+      for (const sign of double ? [1, -1] : [1]) {
+        g.save(); g.translate(-sign * (W / 2 - 3), 0); g.scale(sign, 1);
+        g.rotate((front ? -1 : 1) * ajar * Math.PI * .49);
+        if (!flat) { g.shadowBlur = 4; g.shadowOffsetY = 3; g.shadowColor = 'rgba(32,22,10,.45)'; }
+        box(0, -6, leaf, 12, 1.5, '#ffbd13', 1.6);
+        g.shadowColor = 'transparent';
+        line(1.5, '#ffed89', 2, -4, leaf - 2, -4);
+        box(leaf * .22, -2.6, leaf * .35, 5, .8, '#364859', 1);
+        line(1, '#aed7da', leaf * .25, -1, leaf * .52, -1);
+        box(leaf - 9, 1, 6, 2.5, .7, '#34404a', .8);
+        disc(0, 0, 2.5, '#737e86', 1); g.restore();
+      }
+    },
     // Each side of a closed door folds back against its own post, in panels no longer than the wall is thick.
     door: () => {
       const half = W / 2 - 3, n = Math.max(1, Math.ceil(half / (PX * 1.1))), l = half / n, turn = ajar * 1.48, y0 = (front ? 1 : -1) * ajar * PX * 0.36;

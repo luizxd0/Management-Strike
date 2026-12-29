@@ -12,6 +12,8 @@ const thing = (group: PropGroup, walk?: boolean, sight?: boolean, cuts?: boolean
 /** Tall things hide whoever is behind them. Low ones have to be walked around, but everyone sees and shoots over them. */
 const tall = thing('Cover', false, false), low = thing('Cover', false, true), detail = thing('Details'), free = { free: true }, painted = { free: true, colours: 6 };
 export const PROP = {
+  reactor: tall('Reactor vessel', 4, 4), hazard: detail('Hazard stripes', 4, 0.45, free),
+  yellowdoor: thing('Walls and doors', true, false, true)('Yellow door (HE breakable)', 2, 1, free),
   door: thing('Walls and doors', true, false, true)('Closed door', 2, 1, painted), gate: thing('Walls and doors', true, true, true)('Open doors', 3, 1, painted), window: thing('Walls and doors', false, true, true)('Glass window', 2, 1, free), opening: { ...thing('Walls and doors', true, true, true)('Open window', 2, 1, painted), sill: true },
   panel: thing('Walls and doors', false, false)('Thin wall', 5, 0.6, free), railing: thing('Walls and doors', false, true)('Railing', 4, 0.4, free), pillar: thing('Walls and doors', false, false)('Pillar', 1, 1, free),
   crate: tall('Crate', 2, 2), bigcrate: tall('Big crate', 3, 3), stack: tall('Stacked crates', 2, 4), tarp: tall('Covered crates', 2, 2, painted), container: tall('Container', 3, 7, painted), rack: tall('Shelves', 4, 1, free), tank: tall('Tank', 3, 3, free), machine: tall('Machine', 3, 2, free), skip: tall('Skip', 4, 2, { colours: 6 }),
@@ -25,8 +27,9 @@ export const limits = (k: PropKind): { w: [number, number]; h: [number, number] 
 /** Open doors: how many cells each leaf shuts off, and how many are left free between them. */
 /** The same for the shutters of an open window. One of up to two cells is free all the way. */
 export const leaves = (p: { w: number; k?: PropKind }) => { const sill = p.k && PROP[p.k].sill, w = Math.max(sill ? 1 : 3, Math.round(p.w)), leaf = sill ? (w < 3 ? 0 : Math.max(1, Math.floor(w / 4))) : Math.max(1, Math.floor(w / 3)); return { w, leaf, gap: w - leaf * 2 }; };
-export type PropKind = 'door' | 'gate' | 'window' | 'opening' | 'panel' | 'railing' | 'pillar' | 'crate' | 'bigcrate' | 'stack' | 'tarp' | 'container' | 'rack' | 'tank' | 'machine' | 'skip' | 'smallcrate' | 'barrel' | 'barrels' | 'step' | 'drop' | 'sandbags' | 'block' | 'table' | 'pipes' | 'tyres' | 'generator' | 'boxes' | 'planter' | 'fountain'
+export type PropKind = 'reactor' | 'hazard' | 'yellowdoor' | 'door' | 'gate' | 'window' | 'opening' | 'panel' | 'railing' | 'pillar' | 'crate' | 'bigcrate' | 'stack' | 'tarp' | 'container' | 'rack' | 'tank' | 'machine' | 'skip' | 'smallcrate' | 'barrel' | 'barrels' | 'step' | 'drop' | 'sandbags' | 'block' | 'table' | 'pipes' | 'tyres' | 'generator' | 'boxes' | 'planter' | 'fountain'
   | 'rail' | 'boxcar' | 'tanker' | 'car' | 'pickup' | 'van' | 'truck' | 'forklift' | 'steps' | 'ramp' | 'palm' | 'bush' | 'rubble' | 'cracks' | 'drain' | 'line' | 'canopy' | 'rug';
+export const isDoor = (p: Prop) => p.k === 'door' || p.k === 'yellowdoor';
 export const PROPS = Object.keys(PROP) as PropKind[];
 /** One object: its centre, its size before turning, how far it is turned in degrees, and its colour. `z` is 1 on the floor below. */
 export interface Prop { k: PropKind; x: number; y: number; w: number; h: number; a: number; z?: number; c?: number }

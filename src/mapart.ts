@@ -2,7 +2,7 @@
 import { FONT, PX, canvas, fade, hash, noise, rgb, round, tint } from './art.ts';
 import { drawProp, layer } from './propart.ts';
 import { HIGH, STAIRS, build, passages, sills, siteFloor, tuck, type Arena, type ArenaDef, type Theme } from './engine/maps.ts';
-import { PROP, footprint, type Prop } from './engine/props.ts';
+import { isDoor, PROP, footprint, type Prop } from './engine/props.ts';
 
 type G = CanvasRenderingContext2D;
 /** The size of a map's picture. */
@@ -228,7 +228,7 @@ function hung(g: G, a: Arena, L: Look, theme: Theme, bare: boolean) {
   const rail = new Path2D(), posts = new Path2D(), on = (x: number, y: number) => up[y * w + x] === '1', edge = (x: number, y: number, dx: number, dy: number) => { const n = (y + dy) * w + x + dx; if (on(x + dx, y + dy) || (a.lift[n] && !a.climb?.[n])) return; const [x0, y0, x1, y1] = dx ? [x + +(dx > 0), y, x + +(dx > 0), y + 1] : [x, y + +(dy > 0), x + 1, y + +(dy > 0)]; rail.moveTo(x0 * PX, y0 * PX); rail.lineTo(x1 * PX, y1 * PX); if ((x + y) % 2 === 0) { posts.moveTo(x0 * PX + 3, y0 * PX); posts.arc(x0 * PX, y0 * PX, 3, 0, 7); } };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (on(x, y)) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) edge(x, y, dx, dy);
   g.save(); g.lineCap = 'square'; g.strokeStyle = '#22252d'; g.lineWidth = 6; g.stroke(rail); g.strokeStyle = '#c3cad2'; g.lineWidth = 2.4; g.stroke(rail); g.fillStyle = '#eef1f4'; g.strokeStyle = '#22252d'; g.lineWidth = 1.4; g.fill(posts); g.stroke(posts); g.restore();
-  for (const k of [0, 1, 2, 3, 4, 5]) for (const p of a.props ?? []) if (p.z === 2 && layer(p) === k && !(bare && p.k === 'door')) drawProp(g, p, pal);
+  for (const k of [0, 1, 2, 3, 4, 5]) for (const p of a.props ?? []) if (p.z === 2 && layer(p) === k && !(bare && isDoor(p))) drawProp(g, p, pal);
 }
 const lower = (L: Look): Look => ({ ...L, floor: L.trim ? '#aeb0ae' : tint(L.floor, -0.28), pave: tint(L.pave, -0.3), roof: tint(L.roof, -0.5), face: tint(L.face, -0.4), trim: L.trim && tint(L.trim, -0.22), light: '#ffffff', paving: L.paving === 'grid' ? 'plate' : L.paving });
 
@@ -282,7 +282,7 @@ export function paintMap(def: ArenaDef, z = 0, bare = false): HTMLCanvasElement 
   // From here on `a.cells` is the floor being painted, with the openings that doors and windows cut.
   const live = build(def), own = (def.props ?? []).filter((p) => (p.z ?? 0) === z), grid = [...(z ? [...def.under!].map((v, i) => (def.cells[i] === STAIRS ? STAIRS : live.link[i] === 2 ? '1' : v)) : def.cells)]; for (const p of own) if (PROP[p.k].cuts) for (const [x, y] of footprint(p)) if (x > 0 && y > 0 && x < MW - 1 && y < MH - 1) grid[y * MW + x] = '1';
   const a: ArenaDef = { ...def, cells: grid.join('') }, mat = z ? def.underMat : def.mat, wall = (x: number, y: number) => a.cells[y * MW + x] === '0' || a.cells[y * MW + x] === '3';
-  const pal = { crate: L.crate, shade: L.shade, wall: L.trim ?? tint(L.face, 0.3), line: L.line ?? L.shade }, put = (...ks: number[]) => { for (const k of ks) for (const p of own) if (layer(p) === k && !(bare && p.k === 'door')) { if (rim && PROP[p.k].climb) leaning(tuck(def, p), rim); else drawProp(g, p, pal); } };
+  const pal = { crate: L.crate, shade: L.shade, wall: L.trim ?? tint(L.face, 0.3), line: L.line ?? L.shade }, put = (...ks: number[]) => { for (const k of ks) for (const p of own) if (layer(p) === k && !(bare && isDoor(p))) { if (rim && PROP[p.k].climb) leaning(tuck(def, p), rim); else drawProp(g, p, pal); } };
   /** A box beside high ground is lower than its ledge, so the ledge goes over it. */
   let rim: Path2D | null = null; const leaning = (p: Prop, edge: Path2D) => {
     const low = pathOf(outlines(MW, MH, (x, y) => def.cells[y * MW + x] === HIGH)), on = footprint(p).some(([x, y]) => def.cells[y * MW + x] === HIGH), r = Math.hypot(p.w, p.h) / 2 + 0.4; if (on) return drawProp(g, p, pal);
@@ -322,7 +322,7 @@ export function paintMap(def: ArenaDef, z = 0, bare = false): HTMLCanvasElement 
   put(1);
   if (!z && def.under?.includes('1')) {
     const { arch, bridge, thin } = below(live), over = pathOf(outlines(MW, MH, (x, y) => arch.has(y * MW + x))), part = (hidden: boolean) => pathOf(outlines(MW, MH, (x, y) => def.under![y * MW + x] === '1' && !arch.has(y * MW + x) && def.cells[y * MW + x] !== STAIRS && (hidden || def.cells[y * MW + x] !== HIGH) && (wall(x, y) && !thin.has(y * MW + x)) === hidden));
-    const dark = part(true); g.save(); g.clip(dark, 'evenodd'); g.drawImage(paintMap(def, 1), 0, 0); g.fillStyle = fade(L.shade, 0.3); g.fillRect(0, 0, VW, VH); g.restore();
+    const dark = part(true); g.save(); g.clip(dark, 'evenodd'); g.drawImage(paintMap(def, 1, bare), 0, 0); g.fillStyle = fade(L.shade, 0.3); g.fillRect(0, 0, VW, VH); g.restore();
     g.save(); g.lineJoin = 'round'; g.strokeStyle = fade(L.shade, 0.75); g.lineWidth = 3; g.stroke(dark); g.setLineDash([10, 9]); g.strokeStyle = fade(L.shade, 0.42); g.lineWidth = 2.4; g.stroke(part(false)); g.restore();
     // Walls that players walk underneath.
     if (arch.size) { g.save(); g.clip(over); g.setLineDash([10, 8]); g.strokeStyle = fade(L.shade, 0.5); g.lineWidth = 3; g.stroke(bridge); g.restore(); }

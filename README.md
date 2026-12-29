@@ -2,7 +2,7 @@
 
 A browser game about running a tactical shooter team. Sign players, train them, draw the tactics, and watch every match live from above as you climb from the Neighborhood to Tier S.
 
-Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke and Train.
+Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke, Train and Nuke II.
 
 ## What is in it
 
@@ -15,7 +15,7 @@ Teams and players are fictional. The built-in maps are Dust2, Inferno, Nuke and 
 - **Economy:** weapon prices, kill rewards, loss bonuses, armour and defuse kits.
 - **Tactics editor:** draw routes, holding spots, grenades, and what happens after the plant, for the Terrorist and Counter-Terrorist sides and for eco rounds, then test them live.
 - **Auto tactics:** picks a plan every round from your results, and from what it has seen of the opponent.
-- **Four built-in maps**, each measured to be fair to both sides, and a **map editor** to build your own: up to three floors joined by stairs, high ground with ramps and ways underneath it, walls that players can walk under, boxes that players jump onto to get up, edges they can jump down from, windows they can climb through, materials for floors and walls, doors and windows, about 40 objects of any size, and a picture to trace. Closed doors stay shut until a player pushes them open. It can also check whether a map is fair.
+- **Five built-in maps**, each measured to be fair to both sides, and a **map editor** to build your own: up to three floors joined by stairs, high ground with ramps and ways underneath it, walls that players can walk under, boxes that players jump onto to get up, edges they can jump down from, windows they can climb through, materials for floors and walls, doors and windows, about 40 objects of any size, and a picture to trace. Players push doors open as they move. The yellow industrial doors in Nuke II can also be destroyed for the round by an HE grenade within three cells on the same floor. It can also check whether a map is fair.
 - **Languages:** English and Brazilian Portuguese, chosen when creating an account or later under Settings, and kept with the account. English is the default.
 - **Accounts.** Admins can make others admin, give a new password to someone who forgot theirs, and block players.
 - **Wiping the game:** the first account can delete every other account and all squads, matches, tactics and player maps, under Admin, Players. It asks for the password, and saves a backup in `data/backups` first. The first account and the official maps stay.

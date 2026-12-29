@@ -58,7 +58,7 @@ interface Charge { state: 'held' | 'down' | 'set'; x: number; y: number; z: numb
 
 export class Match {
   arena: Arena; sides: [Side, Side]; rng: Rng;
-  /** Doors pushed open this round: when, and whether the one who did came from the side the door faces. */ doors: ({ t: number; front: boolean } | undefined)[] = [];
+  /** Door changes this round. The approach side sets the swing direction. */ doors: ({ t: number; front: boolean; destroyed?: boolean } | undefined)[] = [];
   f: Fighter[] = []; score: [number, number] = [0, 0]; log: Round[] = [];
   /** The attacking team in the round being shown, including its last seconds. */
   tr: 0 | 1 = 0;
@@ -414,7 +414,7 @@ export class Match {
   private push(f: Fighter, q: Pt): boolean {
     const a = this.arena, l = flat(f, q); if (!l) return false;
     for (const [i, d] of a.doors.entries()) {
-      const was = this.doors[i]; if (d.z !== f.z || (was && this.t - was.t >= SWING)) continue;
+      const was = this.doors[i]; if (d.z !== f.z || (was && (was.destroyed || this.t - was.t >= SWING))) continue;
       if (![0, 0.45, 0.9].some((k) => { const s = (l + k) / l; return d.cells.includes(f.z * a.w * a.h + Math.floor(f.y + (q.y - f.y) * s) * a.w + Math.floor(f.x + (q.x - f.x) * s)); })) continue;
       if (!was) { const t = (d.p.a * Math.PI) / 180; this.doors[i] = { t: this.t, front: (f.y - d.p.y) * cos(t) - (f.x - d.p.x) * sin(t) > 0 }; this.carry(f, this.f.filter((e) => e.hp > 0)); }
       return true;
@@ -669,6 +669,22 @@ export class Match {
     if (kind === 'flash') { const lands = this.t + 0.45 + d * 0.035, foe = this.lastCall(f); this.followUp(f, foe && this.t - foe.t < 4 && dist(foe, at) < 6 ? foe : at, lands, lands + 1.8); }
     return true;
   }
+  /** Check every panel against the same pre-blast walls before clearing any doorway. */
+  private breakDoors(at: Pt) {
+    const a = this.arena;
+    const broken: number[] = [];
+    a.doors.forEach(({ p, z, cells }, i) => {
+      if (p.k !== 'yellowdoor' || this.doors[i]?.destroyed || z !== (at.z ?? 0)) return;
+      if (cells.some(c => {
+        const panel = { x: c % a.w + 0.5, y: Math.floor(c / a.w) % a.h + 0.5, z };
+        return flat(at, panel) <= 3 && clear(a, at, panel);
+      })) broken.push(i);
+    });
+    for (const i of broken) {
+      this.doors[i] = { t: this.t, front: false, destroyed: true };
+      setDoor(a, i, true);
+    }
+  }
   private land({ kind, to, by, skill }: Flying) {
     this.blasts.push({ kind, x: to.x, y: to.y, z: to.z ?? 0, t: this.t }); let hit = null as Fighter | null;
     if (kind === 'smoke') {
@@ -685,6 +701,7 @@ export class Match {
       const turned = this.away(e, to), secs = Math.max(1.6, skill * 0.075 - 0.1) * (1 - d / 24) * (turned < 1.2 ? 1 : turned < 2 ? 0.6 : 0.25);
       if (secs > 0.3) { e.blind = Math.max(e.blind, this.t + secs); e.target = null; e.stalk = null; if (!ally && (!hit || e.blind > hit.blind)) hit = e; }
     }
+    if (kind === 'he' && this.arena.doors.length) this.breakDoors(to);
     // Somebody is blind: go for them while it lasts.
     if (hit && by.hp > 0) this.followUp(by, hit, this.t, Math.min(hit.blind, this.t + 3));
   }

@@ -77,9 +77,12 @@ test('an admin changes, deletes and brings back the maps of the game', async () 
   const { ids: [ann], maps: s } = await club('Ann'), dust = BUILT[0], { open: _, ...def } = structuredClone(dust), next = { ...def, about: 'Changed.', tuned: true }, first = mark(dust); assert.equal(dust.id, 'dust2');
   assert.throws(() => s.change('dust2', next, 'old'), /Another admin/); assert.throws(() => s.change('dust2', { ...next, cells: 'x' }, first), /not a map/); assert.throws(() => s.change('dust2', { ...next, atk: { x: 0.5, y: 0.5 } }, first), /not ready/); assert.throws(() => s.change('nope', next, first), /gone/);
   const { mark: m } = s.change('dust2', next, first); assert.deepEqual(s.shared().built!.map((q) => [q.id, q.about, q.mark]), [['dust2', 'Changed.', m]]); assert.throws(() => s.change('dust2', next, first), /Another admin/);
-  const c = C.newCareer('Test', 'TST', '#1f5fa8', 5); C.setShared(s.shared()); C.syncMaps(c); assert.equal(ARENA.get('dust2')!.about, 'Changed.'); assert.ok(!ARENA.get('dust2')!.custom && pool().length === 4); const game = C.buildMatch(c, 'dust2'); game.skip(false); assert.equal(game.arena.id, 'dust2');
-  const own = { ...structuredClone(C.tacticsFor(c, 'dust2', 'atk')[0]), id: 'own:1', own: true }; c.tactics.push(own); s.remove('dust2'); C.setShared(s.shared()); C.syncMaps(c); assert.ok(!ARENA.has('dust2') && pool().length === 3 && c.practice !== 'dust2' && c.tactics.length === 1); C.newCareer('New', 'NEW', '#1f5fa8', 6);
+  const c = C.newCareer('Test', 'TST', '#1f5fa8', 5); C.setShared(s.shared()); C.syncMaps(c); assert.equal(ARENA.get('dust2')!.about, 'Changed.'); assert.ok(!ARENA.get('dust2')!.custom && pool().length === BUILT.length); const game = C.buildMatch(c, 'dust2'); game.skip(false); assert.equal(game.arena.id, 'dust2');
+  const own = { ...structuredClone(C.tacticsFor(c, 'dust2', 'atk')[0]), id: 'own:1', own: true }; c.tactics.push(own); s.remove('dust2'); C.setShared(s.shared()); C.syncMaps(c); assert.ok(!ARENA.has('dust2') && pool().length === BUILT.length - 1 && c.practice !== 'dust2' && c.tactics.length === 1); C.newCareer('New', 'NEW', '#1f5fa8', 6);
+  const extra = BUILT.slice(4);
+  for (const map of extra) s.turn(map.id, false);
   for (const f of [() => s.remove('inferno'), () => s.turn('inferno', false)]) assert.throws(f, /At least 3/); for (const f of [() => s.remove('dust2'), () => s.turn('dust2', true), () => s.change('dust2', next, m)]) assert.throws(f, /gone/);
+  for (const map of extra) s.turn(map.id, true);
   s.restore('dust2', false); C.setShared(s.shared()); C.syncMaps(c); assert.equal(ARENA.get('dust2')!.about, 'Changed.', 'it comes back as it was'); s.restore('dust2', true); assert.deepEqual([s.shared(), s.all().altered], [{ off: [], maps: [] }, []]); C.setShared(s.shared()); C.syncMaps(c); assert.equal(ARENA.get('dust2')!.about, dust.about);
   // A map somebody published.
   const a = s.publish(ann, { key: key(1), map: named(oneFloor('map:5'), 'Yard') }); s.decide(a.id, true, '', a.sent); const by = s.shared().maps[0]; assert.throws(() => s.change(a.id, by, by.mark), /Only official/); s.official(a.id, true); s.change(a.id, { ...by, about: 'Better.' }, by.mark); assert.equal(s.shared().maps[0].about, 'Better.');
@@ -121,13 +124,13 @@ test('only the first account can wipe the game, with its password, and it keeps 
   } finally { srv.close(); }
 });
 test('an admin puts the maps in another order, for everyone', async () => {
-  const { ids: [ann], maps: s } = await club('Ann'), c = C.newCareer('Test', 'TST', '#1f5fa8', 5), seen = () => { C.setShared(s.shared()); C.syncMaps(c); return pool().map((a) => a.id); }; assert.deepEqual(seen(), ['dust2', 'inferno', 'nuke', 'train']);
-  const def = named(oneFloor('map:5'), 'Yard'), a = s.publish(ann, { key: key(1), map: def }); s.decide(a.id, true, '', a.sent, true); s.arrange(['train', a.id, 'dust2', 'inferno', 'nuke']); assert.deepEqual(seen(), ['train', `pub:${a.id}`, 'dust2', 'inferno', 'nuke']);
+  const { ids: [ann], maps: s } = await club('Ann'), c = C.newCareer('Test', 'TST', '#1f5fa8', 5), seen = () => { C.setShared(s.shared()); C.syncMaps(c); return pool().map((a) => a.id); }; assert.deepEqual(seen(), ['dust2', 'inferno', 'nuke', 'train', 'nuke2']);
+  const def = named(oneFloor('map:5'), 'Yard'), a = s.publish(ann, { key: key(1), map: def }); s.decide(a.id, true, '', a.sent, true); s.arrange(['train', a.id, 'dust2', 'inferno', 'nuke', 'nuke2']); assert.deepEqual(seen(), ['train', `pub:${a.id}`, 'dust2', 'inferno', 'nuke', 'nuke2']);
   // The maker plays it under another id, in the same place.
-  c.custom.push({ ...def, id: 'map:5', custom: true, key: key(1), pub: a.id }); assert.deepEqual(seen(), ['train', 'map:5', 'dust2', 'inferno', 'nuke']); c.custom.length = 0;
+  c.custom.push({ ...def, id: 'map:5', custom: true, key: key(1), pub: a.id }); assert.deepEqual(seen(), ['train', 'map:5', 'dust2', 'inferno', 'nuke', 'nuke2']); c.custom.length = 0;
   // What is not in the list keeps its place, and what makes no sense is ignored.
-  s.turn('dust2', false); s.arrange(['nuke', 'inferno', 'nuke', 'nope', 99, null, a.id, 'train']); s.turn('dust2', true); assert.deepEqual(seen(), ['nuke', 'inferno', 'dust2', `pub:${a.id}`, 'train']); assert.throws(() => s.arrange('nuke'), /not an order/);
-  const b = s.publish(ann, { key: key(2), map: named(oneFloor('map:6'), 'Dock') }); s.decide(b.id, true, '', b.sent); assert.equal(seen().at(-1), `pub:${b.id}`, 'a new map comes last'); s.remove(a.id); s.remove('nuke'); assert.deepEqual(seen(), ['inferno', 'dust2', 'train', `pub:${b.id}`]); s.restore('nuke', false); assert.equal(seen()[0], 'nuke', 'a map that comes back has its old place');
+  s.turn('dust2', false); s.arrange(['nuke', 'inferno', 'nuke', 'nope', 99, null, a.id, 'train']); s.turn('dust2', true); assert.deepEqual(seen(), ['nuke', 'inferno', 'dust2', `pub:${a.id}`, 'train', 'nuke2']); assert.throws(() => s.arrange('nuke'), /not an order/);
+  const b = s.publish(ann, { key: key(2), map: named(oneFloor('map:6'), 'Dock') }); s.decide(b.id, true, '', b.sent); assert.equal(seen().at(-1), `pub:${b.id}`, 'a new map comes last'); s.remove(a.id); s.remove('nuke'); assert.deepEqual(seen(), ['inferno', 'dust2', 'train', 'nuke2', `pub:${b.id}`]); s.restore('nuke', false); assert.equal(seen()[0], 'nuke', 'a map that comes back has its old place');
   C.setShared({ off: [], maps: [] }); C.syncMaps(c);
 });
 test('the copy of whoever made an official map follows what an admin changes', () => {

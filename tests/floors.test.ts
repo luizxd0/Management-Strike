@@ -204,6 +204,43 @@ test('players push closed doors open, and nobody sees, shoots or walks through b
   }
   useMaps([]); assert.ok(opened.size > 20 && waits > 50, `${opened.size} ${waits}`);
 });
+test('yellow doors can be pushed or destroyed by HE, independently per match and round', () => {
+  const play = () => new Match('nuke2', [side('nuke2', 'Rush A'), side('nuke2', 'Rush B')], rngFrom({ s: 8 }), 0);
+  const m = play(), other = play(), index = m.arena.doors.findIndex(d => d.p.x === 43.5);
+  const door = m.arena.doors[index], cell = door.cells[0];
+  const left = { x: 41.5, y: 34.5 }, right = { x: 45.5, y: 34.5 };
+  assert.equal(door.p.k, 'yellowdoor');
+  assert.ok(!clear(m.arena, left, right));
+  const land = (kind: 'he' | 'flash' | 'smoke', to: Pt) => {
+    m.air.push({ kind, from: left, to, by: m.f[0], skill: 90, t0: m.t, t1: m.t });
+    m.step();
+  };
+  land('he', { ...left, z: 1 });
+  const lower = m.arena.doors.findIndex(d => d.z === 1 && d.p.w === 4);
+  const panels = m.arena.doors[lower].cells;
+  land('he', { x: 63.5, y: 34.5, z: 0 });
+  assert.ok(panels.every(c => m.arena.see[c] === 0));
+  land('he', { x: 63.5, y: 34.5, z: 1 });
+  assert.ok(m.doors[lower]?.destroyed && panels.every(c => m.arena.see[c] === 1));
+  land('he', { x: 39.5, y: 34.5 });
+  land('he', { x: 44.5, y: 32.5 }); // wall above Squeaky
+  land('flash', left);
+  land('smoke', left);
+  assert.equal(m.doors.at(index), undefined);
+  assert.equal(m.arena.see[cell], 0);
+  land('he', left);
+  assert.ok(m.doors[index]?.destroyed);
+  assert.ok(clear(m.arena, left, right));
+  assert.equal(other.arena.see[cell], 0);
+  assert.equal(ARENA.get('nuke2')!.see[cell], 0);
+  while (m.round === 0) m.step();
+  while (m.phase === 'end') m.step();
+  assert.equal(m.arena.see[cell], 0);
+  assert.ok(panels.every(c => m.arena.see[c] === 0));
+  assert.equal(m.doors.at(index), undefined);
+  for (let i = 0; i < 150 && !other.doors.some(Boolean); i++) other.step();
+  assert.ok(other.doors.some(o => o && !o.destroyed));
+});
 test('things with a shape of their own can be resized, and take up the room they show', () => {
   const big = { ...put('car', 20, 14), w: 4.6, h: 9.2 }, small = { ...put('car', 20, 14), w: 1.6, h: 3.2 }; assert.ok(footprint(big).length > 3 * footprint(small).length); assert.ok(!isOpen(room([big]), 18.5, 10.5) && isOpen(room([small]), 18.5, 10.5));
   for (const k of PROPS) { const { w, h } = limits(k); assert.ok(w[0] >= 0.2 && h[0] >= 0.2 && w[0] <= PROP[k].w && w[1] >= PROP[k].w && h[0] <= PROP[k].h && h[1] >= PROP[k].h, k); }

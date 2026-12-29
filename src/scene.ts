@@ -105,8 +105,8 @@ export class Scene {
   /** The floor a player is drawn on. On stairs and in the way into a passage there is no roof overhead. */
   private layer(f: Fighter) { const a = this.m.arena, k = Math.floor(f.y) * a.w + Math.floor(f.x); return f.z || a.floors < 2 ? f.z : a.link[k] ? 1 : a.lift[k] ? 2 : 0; }
 
-  /** Closed doors of one floor, swung as far as they have been pushed. */
-  private doors(g: G, z: number) { const { m } = this, L = palette(m.arena.theme); m.arena.doors.forEach((d, i) => { if (d.z !== z) return; const o = m.doors[i], t = o ? Math.max(0, Math.min(1, (m.t - o.t) / SWING)) : 0; drawProp(g, d.p, L, false, t * t * (3 - 2 * t), o?.front); }); }
+  /** Draw this floor's moving doors and the debris from blown-out panels. */
+  private doors(g: G, z: number) { const { m } = this, L = palette(m.arena.theme); m.arena.doors.forEach((d, i) => { if (d.z !== z) return; const o = m.doors[i], t = o ? Math.max(0, Math.min(1, (m.t - o.t) / SWING)) : 0; drawProp(g, d.p, L, false, t * t * (3 - 2 * t), o?.front, o?.destroyed); }); }
 
   private aim(w: number, h: number, dt: number) {
     const { W: VW, H: VH } = this, fit = Math.min(w / VW, h / VH), c = this.cam;

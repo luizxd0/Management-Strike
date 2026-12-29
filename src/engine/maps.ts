@@ -3,8 +3,9 @@ import { hypot } from './exact.ts';
 import dust2 from './arenas/dust2.json' with { type: 'json' };
 import inferno from './arenas/inferno.json' with { type: 'json' };
 import nuke from './arenas/nuke.json' with { type: 'json' };
+import nuke2 from './arenas/nuke2.json' with { type: 'json' };
 import train from './arenas/train.json' with { type: 'json' };
-import { PROP, PROPS, doorway, footprint, type Prop } from './props.ts';
+import { isDoor, PROP, PROPS, doorway, footprint, type Prop } from './props.ts';
 /** The usual map size. A map can bring its own, up to the largest. */
 export const MW = 64, MH = 40, SIZE = { minW: 40, minH: 28, maxW: 96, maxH: 72 };
 /** `z` is 1 on the floor below the ground, 2 on the upper floor, and left out or 0 on the ground. */
@@ -68,7 +69,7 @@ export function build(d: ArenaDef): Arena {
       const above = (i: number) => d.cells[i] === HIGH || sill.has(i) || (up && d.upper![i] === FLOOR), top = z ? [] : cells.filter((i) => d.cells[i] === FLOOR && open[i] && !(up && d.upper![i] !== WALL)), leads = top.some((i) => [1, -1, w, -w].some((o) => above(i + o)));
       for (const i of cells) if (leads && top.includes(i)) { climb[i] = 1; if (up && [1, -1, w, -w].some((o) => d.upper![i + o] === FLOOR)) { lift[i] = 1; open[2 * n + i] = 1; } } else open[i] = 0; continue;
     }
-    if (p.k === 'door') doors.push({ p, z: z / n, cells });
+    if (isDoor(p)) doors.push({ p, z: z / n, cells });
     for (const i of cells) if (PROP[p.k].cuts) { open[i] = +walk; see[i] = +sight!; cut.add(i); } else { open[i] &= +walk; see[i] &= +sight!; }
   }
   return hidden({ ...d, w, h, open }, { see, link, lift, deck, floors, ...heights(d.cells, w, h, open, cut, up, climb, drops, sill), climb: climb.includes(1) || drops.size || sill.size ? climb : null, doors });
@@ -119,7 +120,7 @@ const snaps = new Map<string, Pt>(), fields = new Map<string, Float32Array>();
 const steps = new WeakMap<Float32Array, Int16Array>();
 let lastArena: Arena | null = null, byCell: (Float32Array | undefined)[] = [];
 /** The built-in maps as they came with the game. Admins can change them, take them out, and bring them back. */
-export const BUILT: readonly Arena[] = [dust2, inferno, nuke, train].map(d => build(d as ArenaDef));
+export const BUILT: readonly Arena[] = [dust2, inferno, nuke, train, nuke2].map(d => build(d as ArenaDef));
 export const ARENAS: Arena[] = [...BUILT];
 export const ARENA = new Map(ARENAS.map((a) => [a.id, a]));
 /** Maps that can be trained on, but are not played in matches. */
