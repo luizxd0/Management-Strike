@@ -140,6 +140,11 @@ test('a database from before official maps catches up, and keeps its maps', asyn
   const { d, db, ids: [ann], maps: s } = await club('Ann'), a = s.publish(ann, { key: key(1), map: oneFloor('map:1') }); s.decide(a.id, true, '', a.sent); const was = s.shared(); db.exec('ALTER TABLE maps DROP COLUMN official; DROP TABLE matches; DROP TABLE players; DROP TABLE clubs; DROP TABLE map_order; DROP TABLE altered; ALTER TABLE users DROP COLUMN lang; PRAGMA user_version = 1');
   const now = mapStore(base(d)); assert.deepEqual(now.shared(), was); now.official(a.id, true); assert.equal(now.shared().maps[0].official, true);
 });
+test('an older database gets the routes of its maps worked out again, except those chosen by hand', async () => {
+  const { d, db, ids: [ann], maps: s } = await club('Ann'), good = twoFloors('map:1'), off = { ...good, lanes: { ...good.lanes, B: [good.atk, good.atk, good.atk] } }, put = (n: number, map: ArenaDef) => { const a = s.publish(ann, { key: key(n), map }); s.decide(a.id, true, '', a.sent); };
+  put(1, off); put(2, { ...off, tuned: true }); put(3, oneFloor('map:3')); const was = s.shared().maps; db.exec('PRAGMA user_version = 9');
+  const now = mapStore(base(d)).shared().maps; assert.deepEqual(now[0].lanes, bare(good).lanes); assert.equal(now[0].mark, mark(good)); assert.equal(now[0].cells, was[0].cells); assert.deepEqual(now.slice(1), was.slice(1));
+});
 test('your own map no longer counts as yours once it is official', () => {
   const c = C.newCareer('Test', 'TST', '#1f5fa8', 5), mine = named(oneFloor('map:1'), 'Yard'), map = { ...bare(mine), id: 'pub:2', official: true, mark: mark(mine) }; C.saveMap(c, { ...mine, pub: 2 }); assert.equal(C.official.size, 0);
   C.setShared({ off: [], maps: [map] }); C.syncMaps(c); assert.deepEqual([...C.official], ['map:1']); assert.ok(!TRAINING.has('map:1') && !ARENA.has('pub:2')); C.setShared({ off: ['pub:2'], maps: [map] }); C.syncMaps(c); assert.ok(C.official.has('map:1') && TRAINING.has('map:1'));

@@ -87,6 +87,13 @@ test('a wall can stand over a passage: players walk underneath, and nobody sees 
   }
   assert.ok(walkDist(wall(1, false), north, south) > 21 && walkDist(wall(4), north, south) > 21, 'other walls are solid');
 });
+test('a tunnel that runs on below low ground does not open into it, only its stairs do', () => {
+  // The tunnel starts below the platform, passes under a wall and the low ground south of it, and comes up by stairs.
+  const r = raised(), c = [...r.cells], u = [...r.under!]; for (let x = 20; x < 30; x++) c[20 * 40 + x] = WALL; for (let y = 20; y < 26; y++) for (let x = 24; x < 27; x++) u[y * 40 + x] = FLOOR; for (let x = 24; x < 27; x++) c[25 * 40 + x] = STAIRS;
+  const q = build({ ...r, id: 'map:deeper', cells: c.join(''), under: u.join('') }), below = { x: 25.5, y: 21.5, z: 1 }, above = { x: 25.5, y: 21.5 };
+  assert.ok(![...passages(q).mouths].some((i) => i >= 20 * 40), 'no way out at the wall'); assert.ok(walkDist(q, below, above) > 7, 'round by the stairs'); assert.ok(!clear(q, { ...below, y: 18.5 }, above));
+  assert.ok(trace(q, { x: 25.5, y: 5.5 }, { x: 25.5, y: 26.5 }).some((v) => v.z === 1 && v.y > 21), 'the tunnel itself is still a way through');
+});
 test('nobody shoots up through a passage onto the high ground behind it', () => {
   // Low ground, a passage four cells long below high ground with a wall on it, low ground again, and then a platform.
   const r = build({ ...raised(), cells: carve(40, 28, [FLOOR, [1, 1, 38, 26]], [HIGH, [12, 1, 4, 26], [22, 1, 10, 26]], [WALL, [11, 1, 1, 26]]), under: carve(40, 28, [FLOOR, [11, 12, 5, 3]]) }), eye = { x: 6.5, y: 13.5 };

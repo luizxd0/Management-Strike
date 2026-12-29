@@ -3,7 +3,8 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { DatabaseSync, backup } from 'node:sqlite';
-import { same } from '../src/engine/share.ts';
+import { layout, type ArenaDef } from '../src/engine/maps.ts';
+import { bare, mark, same } from '../src/engine/share.ts';
 
 /** Something the player or an admin should read. */
 export class Refused extends Error { code: number; constructor(text: string, code = 400) { super(text); this.code = code; } }
@@ -50,7 +51,13 @@ const STEPS: (string | ((db: DatabaseSync) => void))[] = [`
   ALTER TABLE clubs ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0;
 `, `
   ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'en';
-`];
+`, (db) => {
+  // Tunnels used to open into low ground that they only pass below. Routes and holding spots the game chose itself may lead through there, so it chooses them again, as it does whenever a map is saved.
+  for (const r of db.prepare('SELECT id, now, next FROM maps').all()) for (const k of ['now', 'next'] as const) {
+    const d = r[k] ? (JSON.parse(r[k] as string) as ArenaDef) : null; if (!d?.under || d.tuned) continue; const map = bare(layout({ ...d, id: `pub:${r.id}` }));
+    db.prepare(`UPDATE maps SET ${k} = ?, ${k}_mark = ? WHERE id = ?`).run(JSON.stringify(map), mark({ ...map, id: '' }), r.id);
+  }
+}];
 
 export function openDb(dir: string) {
   mkdirSync(dir, { recursive: true }); const db = new DatabaseSync(join(dir, 'game.db'));

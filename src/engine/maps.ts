@@ -35,7 +35,8 @@ export function passages(d: Pick<ArenaDef, 'w' | 'cells' | 'under'>, may = (_: n
   const w = d.w ?? MW, mouths = new Set<number>(), walls = new Set<number>(), u = d.under; if (!u?.includes(FLOOR)) return { mouths, walls };
   for (let i = 0; i < u.length; i++) if (d.cells[i] === HIGH && u[i] === FLOOR) for (const o of [1, -1, w, -w]) {
     let k = i + o; while (Math.abs(k - i) <= 3 * Math.abs(o) && d.cells[k] === WALL && (u[k] === FLOOR || may(k))) k += o;
-    if (d.cells[k] === FLOOR) { mouths.add(k); for (let j = i + o; j !== k; j += o) walls.add(j); }
+    // Where the tunnel runs on below that ground it lies deeper, and only stairs lead out of it.
+    if (d.cells[k] === FLOOR && u[k] !== FLOOR) { mouths.add(k); for (let j = i + o; j !== k; j += o) walls.add(j); }
   }
   return { mouths, walls };
 }
